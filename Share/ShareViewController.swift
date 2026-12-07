@@ -6,7 +6,7 @@ import UserNotifications
 import Vision
 
 /// The "Agenda" button in the Share menu. It reads what's shared (text, a link, screenshots or a
-/// PDF), keeps it for the app to sort, and taps Ian on the shoulder to finish adding it.
+/// PDF), keeps it for the app to sort, and taps the owner on the shoulder to finish adding it.
 final class ShareViewController: UIViewController {
     private let model = ShareModel()
 

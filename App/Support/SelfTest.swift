@@ -80,7 +80,7 @@ enum SelfTest {
         expect("Renew passport by 5 November", title: "Renew passport", due: date(2026, 11, 5), timed: false)
         expect("Finish the model by Thursday evening", title: "Finish the model", due: date(2026, 10, 29, 18), timed: true)
         expect("Reply to Ana ASAP", title: "Reply to Ana", due: date(2026, 10, 23), timed: false, tags: ["Ana"])
-        // Lists only when Ian says so.
+        // Lists only when the owner says so.
         expect("Book flights for work tomorrow", title: "Book flights", due: date(2026, 10, 24), timed: false, category: "work")
         expect("Call the bank, money", title: "Call the bank", due: nil, timed: false, category: "money")
         expect("Send memo hashtag work", title: "Send memo", due: nil, timed: false, category: "work")

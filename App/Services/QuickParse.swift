@@ -8,7 +8,7 @@ enum QuickParse {
         var hasTime: Bool
     }
 
-    /// What was recognised in a line, for the live preview while Ian talks or types.
+    /// What was recognised in a line, for the live preview while the owner talks or types.
     struct Reading {
         var item: Item
         /// The words that set the day or time ("next Monday at 5pm").
@@ -17,7 +17,7 @@ enum QuickParse {
         var listPhrases: [String] = []
         /// The words that became tags ("#wedding").
         var tagPhrases: [String] = []
-        /// True if Ian filed it himself (otherwise it goes to Unsorted).
+        /// True if the owner filed it himself (otherwise it goes to Unsorted).
         var filed: Bool { !listPhrases.isEmpty }
     }
 
@@ -387,7 +387,7 @@ enum QuickParse {
         return names
     }
 
-    /// A list Ian named himself: "work list", "on my home list", "for work", "under money", or the
+    /// A list the owner named himself: "work list", "on my home list", "for work", "under money", or the
     /// list's name at the very end ("call the bank, money"). Those words are taken out of the title.
     static func listMention(in text: inout String, categories: [Category]) -> (String, String)? {
         for category in categories {
@@ -414,7 +414,7 @@ enum QuickParse {
         return nil
     }
 
-    /// One of the extra keywords Ian set on a list (Lists → edit a list), said anywhere as a whole word.
+    /// One of the extra keywords the owner set on a list (Lists → edit a list), said anywhere as a whole word.
     static func keywordMatch(in text: String, categories: [Category]) -> (String, String)? {
         let lower = text.lowercased()
         for category in categories {
@@ -426,7 +426,7 @@ enum QuickParse {
         return nil
     }
 
-    /// The list a line belongs in: one Ian named or a keyword he set, otherwise Unsorted.
+    /// The list a line belongs in: one the owner named or a keyword he set, otherwise Unsorted.
     static func guessCategory(for title: String, categories: [Category]) -> String {
         var text = " " + title + " "
         if let mention = listMention(in: &text, categories: categories) { return mention.0 }
@@ -434,7 +434,7 @@ enum QuickParse {
         return categories.first(where: \.isInbox)?.id ?? categories.first?.id ?? Category.inboxID
     }
 
-    /// True if Ian's own words point at this list (its name, #name or one of its keywords).
+    /// True if the owner's own words point at this list (its name, #name or one of its keywords).
     static func mentions(_ category: Category, in text: String) -> Bool {
         if category.isInbox { return true }
         var copy = " " + expandShorthand(text) + " "

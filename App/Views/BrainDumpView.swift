@@ -14,7 +14,7 @@ struct BrainDumpView: View {
     @FocusState private var typing: Bool
 
     private var wordCount: Int { text.split(whereSeparator: \.isWhitespace).count }
-    /// What Agenda has made of the words so far, shown live as Ian talks or types.
+    /// What Agenda has made of the words so far, shown live as the owner talks or types.
     private var readings: [QuickParse.Reading] {
         QuickParse.pieces(of: text).compactMap { QuickParse.read($0, categories: AgendaStore.shared.categories) }
     }
@@ -227,7 +227,7 @@ struct BrainDumpView: View {
     }
 }
 
-/// The to-dos Agenda can see in what Ian is saying or typing, with the day, list and tags it picked up.
+/// The to-dos Agenda can see in what the owner is saying or typing, with the day, list and tags it picked up.
 struct LivePreview: View {
     let readings: [QuickParse.Reading]
 

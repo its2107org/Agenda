@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// All the lists: smart ones at the top (Slipped, Anytime, Important) and Ian's sections below.
+/// All the lists: smart ones at the top (Slipped, Anytime, Important) and the owner's sections below.
 struct ListsView: View {
     private var store: AgendaStore { .shared }
     @State private var editingSections = false

@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Keeps Ian's Claude key in the phone's keychain (never in the app's files or backups in plain text).
+/// Keeps the owner's Claude key in the phone's keychain (never in the app's files or backups in plain text).
 enum KeyStore {
     private static let service = "agenda.claude"
     private static let account = "api-key"

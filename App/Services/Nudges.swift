@@ -13,7 +13,7 @@ struct AgendaAlarmMetadata: AlarmMetadata {
     var symbol: String
 }
 
-/// Everything that taps Ian on the shoulder:
+/// Everything that taps the owner on the shoulder:
 ///  - standing reminders (rent, Mounjaro): an optional proper alarm, then repeat nudges every few
 ///    minutes until he marks it done;
 ///  - to-dos with a time: a nudge at the time and one more an hour later if it's still not done;

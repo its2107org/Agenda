@@ -28,7 +28,7 @@ final class LiveTranscriber {
 
     /// Called with the words heard so far, as they arrive.
     var onUpdate: ((String) -> Void)?
-    /// Called on the audio thread with how loud Ian is speaking (0 to 1), for the little level meter.
+    /// Called on the audio thread with how loud the owner is speaking (0 to 1), for the little level meter.
     var onLevel: (@Sendable (Float) -> Void)?
 
     private let engine = AVAudioEngine()
@@ -121,7 +121,7 @@ final class LiveTranscriber {
             throw Problem.speechUnavailable("no audio format")
         }
 
-        // Start the microphone first. What Ian says waits in the stream while the speech engine gets
+        // Start the microphone first. What the owner says waits in the stream while the speech engine gets
         // ready, so the first words aren't lost.
         let (stream, builder) = AsyncStream<AnalyzerInput>.makeStream()
         inputBuilder = builder
@@ -153,7 +153,7 @@ final class LiveTranscriber {
             let analyzer = SpeechAnalyzer(modules: [module])
             self.analyzer = analyzer
             if !vocabulary.isEmpty {
-                // Helps it spell names and unusual words the way Ian uses them.
+                // Helps it spell names and unusual words the way the owner uses them.
                 let context = AnalysisContext()
                 context.contextualStrings[.general] = Array(vocabulary.prefix(100))
                 try? await analyzer.setContext(context)

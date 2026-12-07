@@ -22,7 +22,7 @@ enum ClaudeError: LocalizedError {
     }
 }
 
-/// Talks to Claude directly from the phone with Ian's own key.
+/// Talks to Claude directly from the phone with the owner's own key.
 enum Claude {
     static let sonnet = "claude-sonnet-5-5"
     static let haiku = "claude-haiku-5-5"
@@ -57,7 +57,7 @@ enum Claude {
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw ClaudeError.unreadable }
     }
 
-    /// Opens the connection to Claude ahead of time (while Ian is still talking), so the real
+    /// Opens the connection to Claude ahead of time (while the owner is still talking), so the real
     /// request skips the handshake. Costs nothing: no key is sent and no model runs.
     static func warmUp() {
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/")!)

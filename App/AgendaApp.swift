@@ -119,13 +119,13 @@ final class Router {
 
     var tab: AppTab = .today
     var sheet: Sheet?
-    /// What the sorter suggested, waiting for Ian to check on the review sheet.
+    /// What the sorter suggested, waiting for the owner to check on the review sheet.
     var proposals: [Proposal] = []
     var proposalNote: String?
     var isSorting = false
     var sortingLabel = ""
 
-    /// A short "Added …" note shown after a quick add, so Ian can see where it went.
+    /// A short "Added …" note shown after a quick add, so the owner can see where it went.
     var toast: Toast?
 
     struct Toast: Equatable {
@@ -182,7 +182,7 @@ final class Router {
         }
     }
 
-    /// Sorts words Ian said or typed, then shows the suggestions for him to check.
+    /// Sorts words the owner said or typed, then shows the suggestions for him to check.
     func sort(_ text: String, source: Item.Source) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

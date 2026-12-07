@@ -44,7 +44,7 @@ struct SharedDrop: Codable, Identifiable, Sendable {
     /// The words shared, plus any text read from screenshots or PDFs.
     var text: String
     var link: String = ""
-    /// Anything Ian typed on the Share screen ("dinner with Sam").
+    /// Anything the owner typed on the Share screen ("dinner with Sam").
     var comment: String = ""
 }
 

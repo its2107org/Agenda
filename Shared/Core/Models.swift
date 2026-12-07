@@ -3,13 +3,13 @@ import SwiftUI
 
 // MARK: - Categories
 
-/// A section such as Work or Social. Ian can rename, recolour, add and remove them.
+/// A section such as Work or Social. The owner can rename, recolour, add and remove them.
 struct Category: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var name: String
     var symbol: String
     var colour: Int
-    /// Extra words Ian chose that file a to-do here when he says or types them, e.g. "gym, physio".
+    /// Extra words the owner chose that file a to-do here when he says or types them, e.g. "gym, physio".
     /// (Saying the list's own name always works.)
     var hint: String = ""
 
@@ -21,7 +21,7 @@ struct Category: Codable, Identifiable, Hashable, Sendable {
 
     var isInbox: Bool { id == Category.inboxID }
 
-    /// Where anything goes that Ian didn't file himself.
+    /// Where anything goes that the owner didn't file himself.
     static let inboxID = "inbox"
     static let inbox = Category(id: inboxID, name: "Unsorted", symbol: "tray.fill", colour: 9)
 
@@ -36,7 +36,7 @@ struct Category: Codable, Identifiable, Hashable, Sendable {
         Category(id: "personal", name: "Personal", symbol: "sparkles", colour: 6)
     ]
 
-    /// The topic hints earlier versions filled in; they guessed lists from the topic, which Ian didn't want.
+    /// The topic hints earlier versions filled in; they guessed lists from the topic, which the owner didn't want.
     static let oldHints: Set<String> = [
         "job, office, colleagues, clients, deals, meetings, emails to send for work",
         "friends, family, plans, dinners, parties, birthdays, messages to people, gifts",

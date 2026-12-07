@@ -1,12 +1,12 @@
 import Foundation
 import FoundationModels
 
-/// One suggested to-do, booking or standing reminder from a brain dump, waiting for Ian to check.
+/// One suggested to-do, booking or standing reminder from a brain dump, waiting for the owner to check.
 struct Proposal: Identifiable, Hashable {
     var id = UUID()
     var include = true
     var item: Item
-    /// Set when Ian said it repeats ("pay rent on the 1st of every month"): it becomes a standing reminder.
+    /// Set when the owner said it repeats ("pay rent on the 1st of every month"): it becomes a standing reminder.
     var repeats: RoutineSchedule?
 
     func makeRoutine(now: Date = Date()) -> Routine? {
@@ -165,7 +165,7 @@ enum Sorter {
         return Outcome(proposals: basicSplit(fallbackText, categories: categories, source: source, now: now), note: note)
     }
 
-    /// Names, tags, list names and medicines Ian uses, so speech and sorting spell them his way.
+    /// Names, tags, list names and medicines the owner uses, so speech and sorting spell them his way.
     @MainActor
     static func vocabulary() -> [String] {
         let store = AgendaStore.shared
@@ -268,7 +268,7 @@ enum Sorter {
 
     // MARK: - Turning answers into suggestions
 
-    /// `said` is Ian's own words: a list the AI picked only counts if those words point at it.
+    /// `said` is the owner's own words: a list the AI picked only counts if those words point at it.
     static func proposals(from result: SortedDump, categories: [Category], source: Item.Source,
                           now: Date = Date(), said: String? = nil) -> [Proposal] {
         let calendar = Calendar.current
@@ -378,7 +378,7 @@ enum Sorter {
 
     // MARK: - Quick add
 
-    /// Extra tags for a single typed or spoken to-do (the list is only ever set by Ian).
+    /// Extra tags for a single typed or spoken to-do (the list is only ever set by the owner).
     @Generable
     struct Refinement: Codable, Sendable {
         @Guide(description: "0 to 3 short grouping tags: first names of people involved, or a project or event name")
