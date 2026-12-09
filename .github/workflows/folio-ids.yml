@@ -1,0 +1,17 @@
+name: Temporary - register Folio identifiers
+on:
+  push:
+    branches: [claude/project-thread-v408vd]
+    paths: [".github/workflows/folio-ids.yml", "tmp-folio/**"]
+jobs:
+  ids:
+    runs-on: macos-26
+    env:
+      TEAMID: ${{ secrets.TEAMID }}
+      FASTLANE_KEY_ID: ${{ secrets.FASTLANE_KEY_ID }}
+      FASTLANE_ISSUER_ID: ${{ secrets.FASTLANE_ISSUER_ID }}
+      FASTLANE_KEY: ${{ secrets.FASTLANE_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - working-directory: tmp-folio
+        run: bundle install && bundle exec fastlane folio_ids
