@@ -34,8 +34,8 @@ final class AgendaStore {
                 fileUnreadable = true
             case .damaged:
                 // Keep the damaged file as a copy so nothing is lost, then start fresh.
-                AgendaStore.keepDamagedCopy()
                 data = AgendaData()
+                if !AgendaStore.keepDamagedCopy() { fileUnreadable = true }
             }
             let date = AgendaStore.fileDate()
             AgendaStore.writer.sync { AgendaStore.savedFileDate = date }
@@ -71,8 +71,15 @@ final class AgendaStore {
     @ObservationIgnored private(set) var fileUnreadable = false
 
     private static func readFile() -> ReadResult {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .missing }
-        guard let raw = try? Data(contentsOf: fileURL) else { return .locked }
+        let raw: Data
+        do {
+            raw = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return .missing
+        } catch {
+            // Exists but can't be read right now (locked phone, or iOS couldn't say): treat as unreadable.
+            return .locked
+        }
         guard var data = try? JSONDecoder().decode(AgendaData.self, from: raw) else { return .damaged }
         _ = data.upgrade()
         return .loaded(data)
@@ -83,10 +90,17 @@ final class AgendaStore {
         return nil
     }
 
-    private static func keepDamagedCopy() {
+    /// Returns false if the copy couldn't be made (say, the phone is full); then nothing is saved over
+    /// the damaged file until it can be.
+    private static func keepDamagedCopy() -> Bool {
         let stamp = Int(Date().timeIntervalSince1970)
         let copy = fileURL.deletingLastPathComponent().appendingPathComponent("agenda-unreadable-\(stamp).json")
-        try? FileManager.default.copyItem(at: fileURL, to: copy)
+        do {
+            try FileManager.default.copyItem(at: fileURL, to: copy)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Re-reads the file, but only if something other than this copy of Agenda changed it.
@@ -105,8 +119,11 @@ final class AgendaStore {
                 writeSnapshotSoon()
                 Nudges.scheduleSoon()
             case .damaged:
-                fileUnreadable = false
-                AgendaStore.keepDamagedCopy()
+                if AgendaStore.keepDamagedCopy() {
+                    fileUnreadable = false
+                    writeSnapshotSoon()
+                    Nudges.scheduleSoon()
+                }
             case .missing:
                 fileUnreadable = false
             case .locked:

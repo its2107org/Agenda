@@ -306,11 +306,27 @@ enum Nudges {
     /// Title and symbol each alarm was made with (this run only), so a rename rebuilds it.
     private static var alarmSignatures: [UUID: String] = [:]
 
+    /// The snooze alarm each reminder's Stop button set, remembered so a sync never mistakes it.
+    static var snoozes: [UUID: UUID] {
+        get {
+            let raw = UserDefaults.standard.dictionary(forKey: "alarmSnoozes") as? [String: String] ?? [:]
+            return Dictionary(raw.compactMap { key, value in
+                guard let k = UUID(uuidString: key), let v = UUID(uuidString: value) else { return nil }
+                return (k, v)
+            }, uniquingKeysWith: { first, _ in first })
+        }
+        set {
+            UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.uuidString, $0.value.uuidString) }),
+                                      forKey: "alarmSnoozes")
+        }
+    }
+
     static func syncAlarms(store: AgendaStore, allowed: Bool, now: Date) async {
         let wanted = store.routines.filter { $0.useAlarm && !$0.isPaused && allowed }
         // Cancel alarms that no longer belong to a reminder.
         let known = Set(store.data.routines.flatMap(\.alarmIDs))
-        let existing = (try? AlarmManager.shared.alarms) ?? []
+        // If iOS can't say which alarms are set, change nothing (guessing could double a medication alarm).
+        guard let existing = try? AlarmManager.shared.alarms else { return }
         for alarm in existing where !known.contains(alarm.id) {
             try? AlarmManager.shared.cancel(id: alarm.id)
         }
@@ -338,13 +354,12 @@ enum Nudges {
                     return false
                 }()
             } else {
-                // Already due: keep the one alarm if it's ringing or is a snooze due within the nag gap
-                // (not one left over from a later time the reminder was moved from).
-                let snoozeLimit = now.addingTimeInterval(TimeInterval(max(routine.nagMinutes, 1) * 60) + 60)
+                // Already due: keep the one alarm only if it's ringing, is the snooze its Stop button set,
+                // or is the alarm for this very time (not one left from a time the reminder moved from).
                 keep = live.count == 1 && {
                     guard let alarm = byID[live[0]] else { return false }
-                    if alarm.state == .alerting { return true }
-                    if case .fixed(let date)? = alarm.schedule { return date <= snoozeLimit }
+                    if alarm.state == .alerting || snoozes[routine.id] == alarm.id { return true }
+                    if case .fixed(let date)? = alarm.schedule { return abs(date.timeIntervalSince(routine.nextDue)) < 1 }
                     return false
                 }()
             }
@@ -475,13 +490,13 @@ struct AlarmStoppedIntent: LiveActivityIntent {
             store.reload()
             guard let id = UUID(uuidString: routineID), let routine = store.routine(id), routine.isDue(),
                   routine.useAlarm, !routine.isPaused else { return }
+            // Exactly one alarm afterwards: drop any stand-in alarm a sync may have set meanwhile.
+            for old in routine.alarmIDs { try? AlarmManager.shared.cancel(id: old) }
             let next = Date().addingTimeInterval(TimeInterval(max(routine.nagMinutes, 1) * 60))
-            if let alarmID = await Nudges.scheduleAlarm(for: routine, at: next) {
-                // Re-read: the reminder may have changed while the alarm was being set.
-                let fresh = store.routine(id)?.alarmIDs ?? []
-                store.setAlarmIDs(fresh + [alarmID], for: id)
-                store.flushPending()
-            }
+            let alarmID = await Nudges.scheduleAlarm(for: routine, at: next)
+            Nudges.snoozes[id] = alarmID
+            store.setAlarmIDs(alarmID.map { [$0] } ?? [], for: id)
+            store.flushPending()
         }
         return .result()
     }
