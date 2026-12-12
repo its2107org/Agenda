@@ -35,8 +35,10 @@ struct TickOffIntent: LiveActivityIntent {
                 store.setDone(uuid, true)
             }
         }
-        #endif
+        await Nudges.settle()
+        #else
         WidgetCenter.shared.reloadAllTimelines()
+        #endif
         return .result()
     }
 }

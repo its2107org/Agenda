@@ -19,6 +19,7 @@ struct AddToDoIntent: AppIntent {
         guard let item = Sorter.quickAdd(text, source: .siri) else {
             return .result(dialog: "I didn't catch that.")
         }
+        await Nudges.settle()
         let category = store.category(item.categoryID).name
         if let due = item.due {
             return .result(dialog: "Added \(item.title) to \(category), \(DateWords.short(due, hasTime: item.hasTime).lowercasedFirst).")

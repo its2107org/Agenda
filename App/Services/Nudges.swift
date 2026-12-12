@@ -124,8 +124,28 @@ enum Nudges {
         }.joined(separator: "\n")
     }
 
-    /// Makes the waiting alerts match the list. Rebuilds them only when something actually changed.
-    static func rescheduleAll(now: Date = Date()) async {
+    private static var rebuilding: Task<Void, Never>?
+
+    /// Makes the waiting alerts and alarms match the list. One rebuild at a time: a second call waits
+    /// for the first, so launch and coming back to the app can't both cancel and recreate alarms.
+    static func rescheduleAll(now: Date? = nil) async {
+        while let running = rebuilding { await running.value }
+        let task = Task { await rebuild(now: now ?? Date()) }
+        rebuilding = task
+        await task.value
+        if rebuilding == task { rebuilding = nil }
+    }
+
+    /// For widget buttons, Siri and alarm buttons: finish the alerts and the save before iOS
+    /// suspends Agenda again, so the change sticks.
+    static func settle() async {
+        pending?.cancel()
+        pending = nil
+        await rescheduleAll()
+        AgendaStore.shared.flushPending()
+    }
+
+    private static func rebuild(now: Date) async {
         let store = AgendaStore.shared
         let center = UNUserNotificationCenter.current()
 
@@ -271,29 +291,50 @@ enum Nudges {
 
     // MARK: - Alarms for standing reminders
 
+    /// Title and symbol each alarm was made with (this run only), so a rename rebuilds it.
     private static var alarmSignatures: [UUID: String] = [:]
 
     static func syncAlarms(store: AgendaStore, allowed: Bool, now: Date) async {
         let wanted = store.routines.filter { $0.useAlarm && !$0.isPaused && allowed }
-        // Cancel alarms that no longer belong to a reminder, or whose reminder moved.
+        // Cancel alarms that no longer belong to a reminder.
         let known = Set(store.data.routines.flatMap(\.alarmIDs))
         let existing = (try? AlarmManager.shared.alarms) ?? []
         for alarm in existing where !known.contains(alarm.id) {
             try? AlarmManager.shared.cancel(id: alarm.id)
         }
-        let set = Set(existing.map(\.id))
+        let byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for routine in store.data.routines {
             let wants = wanted.contains(where: { $0.id == routine.id })
-            let signature = "\(wants)|\(routine.nextDue.timeIntervalSince1970)|\(routine.title)|\(routine.symbol)"
-            // Leave a waiting alarm alone if its reminder hasn't changed.
-            if wants, alarmSignatures[routine.id] == signature, !routine.alarmIDs.isEmpty,
-               routine.alarmIDs.allSatisfy(set.contains) { continue }
-            alarmSignatures[routine.id] = signature
-            for id in routine.alarmIDs { try? AlarmManager.shared.cancel(id: id) }
+            // Alarms that already rang and were stopped are gone from iOS: forget them, but keep any
+            // snooze that the Stop button set up.
+            let live = routine.alarmIDs.filter { byID[$0] != nil }
             guard wants else {
+                for id in live { try? AlarmManager.shared.cancel(id: id) }
                 if !routine.alarmIDs.isEmpty { store.setAlarmIDs([], for: routine.id) }
+                alarmSignatures[routine.id] = nil
                 continue
             }
+            let look = "\(routine.title)|\(routine.symbol)"
+            let renamed = alarmSignatures[routine.id].map { $0 != look } ?? false
+            let keep: Bool
+            if renamed {
+                keep = false
+            } else if routine.nextDue > now {
+                // Waiting for the next time: keep it if an alarm is already set for exactly then.
+                keep = live.contains { id in
+                    if case .fixed(let date)? = byID[id]?.schedule { return abs(date.timeIntervalSince(routine.nextDue)) < 1 }
+                    return false
+                }
+            } else {
+                // Already due: any waiting alarm is the snooze or the first ring, so leave it be.
+                keep = !live.isEmpty
+            }
+            alarmSignatures[routine.id] = look
+            if keep {
+                if live.count != routine.alarmIDs.count { store.setAlarmIDs(live, for: routine.id) }
+                continue
+            }
+            for id in live { try? AlarmManager.shared.cancel(id: id) }
             let at = routine.nextDue > now ? routine.nextDue : now.addingTimeInterval(30)
             let ids = await scheduleAlarm(for: routine, at: at).map { [$0] } ?? []
             store.setAlarmIDs(ids, for: routine.id)
@@ -360,8 +401,7 @@ enum Nudges {
         default:
             return
         }
-        await rescheduleAll()
-        WidgetCenter.shared.reloadAllTimelines()
+        await settle()
     }
 }
 
@@ -387,7 +427,7 @@ struct RoutineDoneIntent: LiveActivityIntent {
         store.reload()
         if let id = UUID(uuidString: routineID) {
             store.markRoutineDone(id)
-            await Nudges.rescheduleAll()
+            await Nudges.settle()
         }
         return .result()
     }
@@ -415,6 +455,7 @@ struct AlarmStoppedIntent: LiveActivityIntent {
             let next = Date().addingTimeInterval(TimeInterval(max(routine.nagMinutes, 1) * 60))
             if let alarmID = await Nudges.scheduleAlarm(for: routine, at: next) {
                 store.setAlarmIDs(routine.alarmIDs + [alarmID], for: id)
+                store.flushPending()
             }
         }
         return .result()

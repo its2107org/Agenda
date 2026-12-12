@@ -99,7 +99,15 @@ final class CalendarLink {
         event.title = item.title
         event.startDate = start
         event.isAllDay = !item.hasTime
-        event.endDate = item.end ?? start.addingTimeInterval(item.hasTime ? 2 * 3600 : 86400)
+        if item.hasTime {
+            event.endDate = item.end ?? start.addingTimeInterval(2 * 3600)
+        } else {
+            // All-day: the end is the last day itself (a next-midnight end makes it two days long).
+            let calendar = Calendar.current
+            let first = calendar.startOfDay(for: start)
+            event.startDate = first
+            event.endDate = item.end.map { calendar.startOfDay(for: max(first, $0.addingTimeInterval(-1))) } ?? first
+        }
         event.location = item.location.isEmpty ? nil : item.location
         var notes = item.notes
         if !item.reference.isEmpty { notes = "Ref: \(item.reference)" + (notes.isEmpty ? "" : "\n\(notes)") }

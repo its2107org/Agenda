@@ -36,11 +36,15 @@ struct ItemFields: View {
             })
     }
 
+    /// What's typed in the tags box, kept as typed so commas and spaces don't vanish mid-word.
+    @State private var tagDraft: String?
+
     /// Tags as "John, Wedding".
     private var tagText: Binding<String> {
         Binding(
-            get: { item.tagList.joined(separator: ", ") },
+            get: { tagDraft ?? item.tagList.joined(separator: ", ") },
             set: { text in
+                tagDraft = text
                 item.tagList = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             })
     }

@@ -22,7 +22,21 @@ final class AgendaStore {
             data = Demo.sample()
         } else {
             inMemory = false
-            data = AgendaStore.loadFromDisk() ?? AgendaData()
+            switch AgendaStore.readFile() {
+            case .loaded(let saved):
+                data = saved
+            case .missing:
+                data = AgendaData()
+            case .locked:
+                // iPhone hasn't been unlocked since it started (or the file is busy). Start empty but
+                // never save over the real file until it can be read.
+                data = AgendaData()
+                fileUnreadable = true
+            case .damaged:
+                // Keep the damaged file as a copy so nothing is lost, then start fresh.
+                AgendaStore.keepDamagedCopy()
+                data = AgendaData()
+            }
             let date = AgendaStore.fileDate()
             AgendaStore.writer.sync { AgendaStore.savedFileDate = date }
         }
@@ -51,16 +65,52 @@ final class AgendaStore {
         (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
-    private static func loadFromDisk() -> AgendaData? {
-        guard let raw = try? Data(contentsOf: fileURL),
-              var data = try? JSONDecoder().decode(AgendaData.self, from: raw) else { return nil }
+    private enum ReadResult { case loaded(AgendaData), missing, locked, damaged }
+
+    /// True while the save file exists but couldn't be read; saving is held off until it can.
+    @ObservationIgnored private var fileUnreadable = false
+
+    private static func readFile() -> ReadResult {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return .missing }
+        guard let raw = try? Data(contentsOf: fileURL) else { return .locked }
+        guard var data = try? JSONDecoder().decode(AgendaData.self, from: raw) else { return .damaged }
         _ = data.upgrade()
-        return data
+        return .loaded(data)
+    }
+
+    private static func loadFromDisk() -> AgendaData? {
+        if case .loaded(let data) = readFile() { return data }
+        return nil
+    }
+
+    private static func keepDamagedCopy() {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let copy = fileURL.deletingLastPathComponent().appendingPathComponent("agenda-unreadable-\(stamp).json")
+        try? FileManager.default.copyItem(at: fileURL, to: copy)
     }
 
     /// Re-reads the file, but only if something other than this copy of Agenda changed it.
     func reload() {
         guard !inMemory else { return }
+        if fileUnreadable {
+            // Try again now the phone may be unlocked; until then, keep what's in memory.
+            switch AgendaStore.readFile() {
+            case .loaded(let saved):
+                fileUnreadable = false
+                let date = AgendaStore.fileDate()
+                AgendaStore.writer.sync { AgendaStore.savedFileDate = date }
+                data = saved
+                revision += 1
+            case .damaged:
+                fileUnreadable = false
+                AgendaStore.keepDamagedCopy()
+            case .missing:
+                fileUnreadable = false
+            case .locked:
+                break
+            }
+            return
+        }
         let unchanged = AgendaStore.writer.sync {
             let date = AgendaStore.fileDate()
             return date != nil && date == AgendaStore.savedFileDate
@@ -75,7 +125,7 @@ final class AgendaStore {
     private func persist(reschedule: Bool = true) {
         revision += 1
         guard !inMemory || Demo.isOn else { return }
-        if !inMemory {
+        if !inMemory && !fileUnreadable {
             let snapshot = data
             AgendaStore.writer.async {
                 guard let raw = try? JSONEncoder().encode(snapshot) else { return }
@@ -159,6 +209,8 @@ final class AgendaStore {
     }
 
     func delete(_ id: UUID) {
+        // A booking copied to Apple Calendar goes from there too.
+        if !inMemory, let item = item(id), item.calendarEventID != nil { CalendarLink.shared.remove(item) }
         data.items.removeAll { $0.id == id }
         persist()
     }
