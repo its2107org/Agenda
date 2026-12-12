@@ -5,6 +5,7 @@ enum ClaudeError: LocalizedError {
     case badKey
     case noCredit
     case busy
+    case timedOut
     case offline
     case unreadable
     case api(String)
@@ -15,6 +16,7 @@ enum ClaudeError: LocalizedError {
         case .badKey: "Your Claude key isn't working. Check it in Settings."
         case .noCredit: "Your Claude account is out of credit. Top it up at platform.claude.com."
         case .busy: "Claude is busy right now. Try again in a moment."
+        case .timedOut: "Claude took too long to reply."
         case .offline: "No internet connection."
         case .unreadable: "Couldn't make sense of the answer. Try again."
         case .api(let message): message
@@ -26,13 +28,18 @@ enum ClaudeError: LocalizedError {
 enum Claude {
     static let sonnet = "claude-sonnet-5-5"
     static let haiku = "claude-haiku-5-5"
+    /// Total time (including retries) before giving up and falling back to on-device sorting.
+    static let sortTimeout: TimeInterval = 25
+    /// Shared emails and pages are longer, so they get a little more.
+    static let shareTimeout: TimeInterval = 50
 
     private static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 180
-        config.timeoutIntervalForResource = 300
+        // Each call sets its own overall limit; these are just the outer bounds.
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 90
         return URLSession(configuration: config)
     }()
 
@@ -41,7 +48,7 @@ enum Claude {
     /// Asks for an answer in a fixed JSON shape and decodes it.
     static func structured<T: Decodable>(_ type: T.Type, model: String, system: String, content: [[String: Any]],
                                          schema: [String: Any], effort: String = "medium",
-                                         maxTokens: Int = 8000) async throws -> T {
+                                         maxTokens: Int = 8000, timeout: TimeInterval = sortTimeout) async throws -> T {
         let body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
@@ -52,7 +59,7 @@ enum Claude {
                 "format": ["type": "json_schema", "schema": schema]
             ]
         ]
-        let response = try await send(body)
+        let response = try await send(body, timeout: timeout)
         guard let data = text(of: response).data(using: .utf8) else { throw ClaudeError.unreadable }
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw ClaudeError.unreadable }
     }
@@ -79,37 +86,61 @@ enum Claude {
 
     // MARK: - Plumbing
 
-    /// Sends a request, carrying on if Claude pauses mid-search, and retrying once if it's busy.
-    static func send(_ initialBody: [String: Any]) async throws -> [String: Any] {
+    /// Sends a request, carrying on if Claude pauses mid-search, retrying if busy, and giving up after `timeout` seconds total.
+    static func send(_ initialBody: [String: Any], timeout: TimeInterval = sortTimeout) async throws -> [String: Any] {
         guard let key = KeyStore.claudeKey else { throw ClaudeError.noKey }
-        var body = initialBody
-        let model = body["model"] as? String ?? sonnet
+        let model = initialBody["model"] as? String ?? sonnet
+        let initialData = try JSONSerialization.data(withJSONObject: initialBody)
+        let deadline = Date().addingTimeInterval(timeout)
+
+        let responseData = try await withTimeout(timeout) {
+            try await sendRaw(initialData, model: model, key: key, deadline: deadline)
+        }
+        guard let json = (try? JSONSerialization.jsonObject(with: responseData)) as? [String: Any] else {
+            throw ClaudeError.unreadable
+        }
+        return json
+    }
+
+    private static func sendRaw(_ initialData: Data, model: String, key: String, deadline: Date) async throws -> Data {
+        var bodyData = initialData
 
         for _ in 0..<5 {
-            let response = try await post(body, key: key)
-            Spend.record(usage: response["usage"] as? [String: Any], model: model)
-            guard (response["stop_reason"] as? String) == "pause_turn" else { return response }
+            try Task.checkCancellation()
+            let responseData = try await post(bodyData, key: key, deadline: deadline)
+            let json = (try? JSONSerialization.jsonObject(with: responseData)) as? [String: Any] ?? [:]
+            Spend.record(usage: json["usage"] as? [String: Any], model: model)
+            guard (json["stop_reason"] as? String) == "pause_turn" else { return responseData }
             // Hand the unfinished turn straight back so the server picks up where it left off.
+            var body = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
             var messages = body["messages"] as? [[String: Any]] ?? []
-            messages.append(["role": "assistant", "content": response["content"] ?? []])
+            messages.append(["role": "assistant", "content": json["content"] ?? []])
             body["messages"] = messages
+            bodyData = try JSONSerialization.data(withJSONObject: body)
         }
         throw ClaudeError.busy
     }
 
-    private static func post(_ body: [String: Any], key: String, attempt: Int = 0) async throws -> [String: Any] {
+    private static func post(_ bodyData: Data, key: String, deadline: Date, attempt: Int = 0) async throws -> Data {
+        try Task.checkCancellation()
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0 else { throw ClaudeError.timedOut }
+
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
+        request.timeoutInterval = remaining
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue(key, forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = bodyData
 
         let offlineCodes: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed]
         let data: Data
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .timedOut {
+            throw ClaudeError.timedOut
         } catch let error as URLError where offlineCodes.contains(error.code) {
             throw ClaudeError.offline
         }
@@ -120,17 +151,33 @@ enum Claude {
 
         switch http.statusCode {
         case 200:
-            return json
+            return data
         case 401, 403:
             throw ClaudeError.badKey
         case 400 where message.localizedCaseInsensitiveContains("credit"):
             throw ClaudeError.noCredit
         case 429, 500...599:
             guard attempt < 2 else { throw ClaudeError.busy }
-            try await Task.sleep(for: .seconds(Double(attempt + 1) * 3))
-            return try await post(body, key: key, attempt: attempt + 1)
+            let wait = Double(attempt + 1) * 3
+            guard deadline.timeIntervalSinceNow > wait + 1 else { throw ClaudeError.timedOut }
+            try await Task.sleep(for: .seconds(wait))
+            return try await post(bodyData, key: key, deadline: deadline, attempt: attempt + 1)
         default:
             throw ClaudeError.api(message.isEmpty ? "Claude returned an error (\(http.statusCode))." : message)
+        }
+    }
+
+    private static func withTimeout<T: Sendable>(_ seconds: TimeInterval,
+                                                 operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw ClaudeError.timedOut
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw ClaudeError.timedOut }
+            return result
         }
     }
 

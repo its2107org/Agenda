@@ -37,6 +37,9 @@ final class LiveTranscriber {
     private var resultsTask: Task<Void, Never>?
     private var finalized = ""
     private var volatile = ""
+    private var lastEmitted = ""
+    private var isRunning = false
+    private var startGeneration = 0
 
     var currentText: String { (finalized + volatile).trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -97,28 +100,49 @@ final class LiveTranscriber {
     }
 
     func start() async throws {
+        startGeneration += 1
+        let gen = startGeneration
+
         switch Self.microphonePermission {
         case .denied: throw Problem.microphoneDenied
         case .undetermined:
             guard await Self.requestMicrophone() else { throw Problem.microphoneDenied }
         default: break
         }
+        guard gen == startGeneration else { throw CancellationError() }
 
         finalized = ""
         volatile = ""
+        lastEmitted = ""
 
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
                                     options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try session.setActive(true, options: [])
+            isRunning = true
         } catch {
             throw Problem.microphoneUnavailable(error.localizedDescription)
         }
 
-        let module = try await Self.makeModule()
+        let module: any SpeechModule
+        do {
+            module = try await Self.makeModule()
+        } catch {
+            deactivateAudioSession()
+            throw error
+        }
+        guard gen == startGeneration else {
+            deactivateAudioSession()
+            throw CancellationError()
+        }
         guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
+            deactivateAudioSession()
             throw Problem.speechUnavailable("no audio format")
+        }
+        guard gen == startGeneration else {
+            deactivateAudioSession()
+            throw CancellationError()
         }
 
         // Start the microphone first. What the owner says waits in the stream while the speech engine gets
@@ -128,6 +152,8 @@ final class LiveTranscriber {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0 else {
+            inputBuilder = nil
+            deactivateAudioSession()
             throw Problem.microphoneUnavailable("no microphone input")
         }
         let converter = AVAudioConverter(from: inputFormat, to: analyzerFormat)
@@ -139,6 +165,8 @@ final class LiveTranscriber {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
+            inputBuilder = nil
+            deactivateAudioSession()
             throw Problem.microphoneUnavailable(error.localizedDescription)
         }
 
@@ -149,6 +177,7 @@ final class LiveTranscriber {
                 }
                 Self.speechFilesReady = true
             }
+            guard gen == startGeneration else { throw CancellationError() }
 
             let analyzer = SpeechAnalyzer(modules: [module])
             self.analyzer = analyzer
@@ -158,6 +187,7 @@ final class LiveTranscriber {
                 context.contextualStrings[.general] = Array(vocabulary.prefix(100))
                 try? await analyzer.setContext(context)
             }
+            guard gen == startGeneration else { throw CancellationError() }
 
             resultsTask = Task { [weak self] in
                 do {
@@ -176,17 +206,41 @@ final class LiveTranscriber {
             }
 
             try await analyzer.start(inputSequence: stream)
+            if gen != startGeneration {
+                throw CancellationError()
+            }
         } catch {
             input.removeTap(onBus: 0)
             engine.stop()
             builder.finish()
             inputBuilder = nil
+            resultsTask?.cancel()
+            resultsTask = nil
+            let currentAnalyzer = analyzer
+            analyzer = nil
+            await currentAnalyzer?.cancelAndFinishNow()
+            deactivateAudioSession()
+            if error is CancellationError { throw error }
             throw Problem.speechUnavailable(error.localizedDescription)
         }
     }
 
+    /// Synchronously cuts off the microphone and audio tap (safe to call from onDisappear).
+    func stopImmediately() {
+        startGeneration += 1
+        guard isRunning || inputBuilder != nil || resultsTask != nil else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        inputBuilder?.finish()
+        inputBuilder = nil
+        resultsTask?.cancel()
+        resultsTask = nil
+    }
+
     /// Stops listening and returns everything that was said.
     func stop() async -> String {
+        startGeneration += 1
+        guard isRunning || analyzer != nil || inputBuilder != nil || resultsTask != nil else { return currentText }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         inputBuilder?.finish()
@@ -197,19 +251,28 @@ final class LiveTranscriber {
         await resultsTask?.value
         resultsTask = nil
         analyzer = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        deactivateAudioSession()
         return currentText
     }
 
     func cancel() async {
+        startGeneration += 1
+        guard isRunning || analyzer != nil || inputBuilder != nil || resultsTask != nil else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         inputBuilder?.finish()
         inputBuilder = nil
-        await analyzer?.cancelAndFinishNow()
         resultsTask?.cancel()
         resultsTask = nil
+        let currentAnalyzer = analyzer
         analyzer = nil
+        await currentAnalyzer?.cancelAndFinishNow()
+        deactivateAudioSession()
+    }
+
+    private func deactivateAudioSession() {
+        guard isRunning else { return }
+        isRunning = false
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
@@ -220,7 +283,10 @@ final class LiveTranscriber {
         } else {
             volatile = text
         }
-        onUpdate?(currentText)
+        let combined = currentText
+        guard combined != lastEmitted else { return }
+        lastEmitted = combined
+        onUpdate?(combined)
     }
 
     // MARK: - Audio helpers (run on the audio thread)

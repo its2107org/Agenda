@@ -1,4 +1,17 @@
+import Observation
 import SwiftUI
+
+/// Holds live microphone levels separately so 12Hz level updates only redraw the waveform, not the whole sheet.
+@MainActor
+@Observable
+final class AudioMeter {
+    var levels: [Float] = Array(repeating: 0, count: 28)
+
+    func push(_ value: Float) {
+        levels.removeFirst()
+        levels.append(value)
+    }
+}
 
 /// Talk (or type) through everything on your mind; Agenda splits it into to-dos and sorts them.
 struct BrainDumpView: View {
@@ -7,19 +20,33 @@ struct BrainDumpView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var listening = false
     @State private var text = ""
-    @State private var level: Float = 0
     @State private var problem: String?
     @State private var transcriber = LiveTranscriber()
-    @State private var levels: [Float] = Array(repeating: 0, count: 28)
+    @State private var meter = AudioMeter()
     @FocusState private var typing: Bool
 
-    private var wordCount: Int { text.split(whereSeparator: \.isWhitespace).count }
-    /// What Agenda has made of the words so far, shown live as the owner talks or types.
-    private var readings: [QuickParse.Reading] {
-        QuickParse.pieces(of: text).compactMap { QuickParse.read($0, categories: AgendaStore.shared.categories) }
-    }
+    /// Cached live-preview state, recomputed off the main thread at most every ~0.3s.
+    @State private var readings: [QuickParse.Reading] = []
+    @State private var highlightedText = AttributedString()
+    @State private var highlightedSourceText = ""
+    @State private var hasNonEmptyText = false
+    @State private var quickAddEligible = true
+    @State private var previewTask: Task<Void, Never>?
+    @State private var previewRunID = 0
+    @State private var lastPreviewRun: ContinuousClock.Instant?
+
     /// A short single line is added straight away; anything longer goes through the sorter.
-    private var isQuickAdd: Bool { !listening && wordCount <= 12 && !text.contains("\n") }
+    private var isQuickAdd: Bool { !listening && quickAddEligible }
+
+    private var displayedTranscript: AttributedString {
+        if highlightedSourceText == text {
+            return highlightedText
+        }
+        if !highlightedSourceText.isEmpty, text.hasPrefix(highlightedSourceText) {
+            return highlightedText + AttributedString(text.dropFirst(highlightedSourceText.count))
+        }
+        return AttributedString(text)
+    }
 
     var body: some View {
         NavigationStack {
@@ -43,28 +70,123 @@ struct BrainDumpView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") {
-                        Task { await transcriber.cancel() }
+                        let t = transcriber
+                        t.stopImmediately()
+                        Task { await t.cancel() }
                         dismiss()
                     }
                 }
             }
         }
+        .onChange(of: text) {
+            updateDerivedTextState()
+            schedulePreviewUpdate()
+        }
+        .onDisappear {
+            previewRunID += 1
+            previewTask?.cancel()
+            previewTask = nil
+            transcriber.onUpdate = nil
+            transcriber.onLevel = nil
+            listening = false
+            let t = transcriber
+            t.stopImmediately()
+            Task { await t.cancel() }
+        }
         .task {
+            let meter = self.meter
             transcriber.onUpdate = { words in text = words }
-            transcriber.onLevel = { value in
+            transcriber.onLevel = { [weak meter] value in
                 Task { @MainActor in
-                    level = value
-                    levels.removeFirst()
-                    levels.append(value)
+                    meter?.push(value)
                 }
             }
             if startListening && !Demo.isOn { await startListeningNow() }
             else if Demo.isOn && startListening {
                 listening = true
                 text = Demo.dumpText
-                levels = (0..<28).map { i in Float(0.25 + 0.6 * abs(sin(Double(i) * 0.7))) }
+                meter.levels = (0..<28).map { i in Float(0.25 + 0.6 * abs(sin(Double(i) * 0.7))) }
+                updateDerivedTextState()
+                schedulePreviewUpdate(immediate: true)
             } else {
                 typing = true
+            }
+        }
+    }
+
+    private func updateDerivedTextState() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        hasNonEmptyText = !trimmed.isEmpty
+        quickAddEligible = !text.contains("\n") && text.split(whereSeparator: \.isWhitespace).count <= 12
+    }
+
+    private func schedulePreviewUpdate(immediate: Bool = false) {
+        let current = text
+        if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            previewRunID += 1
+            previewTask?.cancel()
+            previewTask = nil
+            readings = []
+            highlightedText = AttributedString()
+            highlightedSourceText = ""
+            lastPreviewRun = nil
+            return
+        }
+        if immediate {
+            previewRunID += 1
+            previewTask?.cancel()
+            previewTask = nil
+        } else if previewTask != nil {
+            // A throttled or in-flight update is already scheduled and will pick up the latest text.
+            return
+        }
+
+        previewRunID += 1
+        let runID = previewRunID
+        previewTask = Task {
+            defer {
+                if previewRunID == runID { previewTask = nil }
+            }
+            let throttle: Duration = .milliseconds(300)
+            var forceImmediate = immediate
+
+            while !Task.isCancelled {
+                if !forceImmediate, let last = lastPreviewRun {
+                    let elapsed = last.duration(to: ContinuousClock.now)
+                    if elapsed < throttle {
+                        try? await Task.sleep(for: throttle - elapsed)
+                        guard !Task.isCancelled else { return }
+                    }
+                }
+                forceImmediate = false
+
+                let snapshot = text
+                guard !snapshot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    readings = []
+                    highlightedText = AttributedString()
+                    highlightedSourceText = ""
+                    lastPreviewRun = nil
+                    return
+                }
+                let categories = AgendaStore.shared.categories
+                lastPreviewRun = ContinuousClock.now
+
+                let (parsed, highlighted) = await Task.detached(priority: .userInitiated) {
+                    let parsed = QuickParse.pieces(of: snapshot).compactMap {
+                        QuickParse.read($0, categories: categories)
+                    }
+                    let highlighted = LivePreview.highlighted(snapshot, readings: parsed, categories: categories)
+                    return (parsed, highlighted)
+                }.value
+
+                guard !Task.isCancelled else { return }
+                readings = parsed
+                highlightedText = highlighted
+                highlightedSourceText = snapshot
+
+                if text == snapshot {
+                    return
+                }
             }
         }
     }
@@ -72,8 +194,7 @@ struct BrainDumpView: View {
     // MARK: - Listening
 
     private var listeningView: some View {
-        let readings = self.readings
-        return VStack(spacing: 18) {
+        VStack(spacing: 18) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -82,7 +203,7 @@ struct BrainDumpView: View {
                                 .font(.title3)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text(LivePreview.highlighted(text, readings: readings))
+                            Text(displayedTranscript)
                                 .font(.title3)
                                 .contentTransition(.interpolate)
                             LivePreview(readings: readings)
@@ -97,7 +218,7 @@ struct BrainDumpView: View {
             }
             .frame(maxHeight: .infinity)
 
-            Waveform(levels: levels)
+            Waveform(meter: meter)
                 .frame(height: 36)
 
             HStack(spacing: 14) {
@@ -137,6 +258,8 @@ struct BrainDumpView: View {
         if KeyStore.hasClaudeKey { Claude.warmUp() }
         do {
             try await transcriber.start()
+        } catch is CancellationError {
+            listening = false
         } catch {
             listening = false
             typing = true
@@ -163,8 +286,7 @@ struct BrainDumpView: View {
     // MARK: - Typing
 
     private var typingView: some View {
-        let readings = self.readings
-        return VStack(spacing: 14) {
+        VStack(spacing: 14) {
             TextField("Type a to-do, or everything on your mind…", text: $text, axis: .vertical)
                 .font(.title3)
                 .lineLimit(3...12)
@@ -173,7 +295,7 @@ struct BrainDumpView: View {
                 .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
                 .submitLabel(.return)
 
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !hasNonEmptyText {
                 Text("Try \"Respond to John TN\" or \"Call the bank next Mon at 5pm #money\". Name a list (#work, \"home list\") to file it; otherwise it goes in Unsorted.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -208,7 +330,7 @@ struct BrainDumpView: View {
                         .frame(maxWidth: .infinity, minHeight: 54)
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!hasNonEmptyText)
             }
             .padding(.bottom, 8)
         }
@@ -217,7 +339,8 @@ struct BrainDumpView: View {
     private func submitTyped() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if isQuickAdd, let item = Sorter.quickAdd(trimmed) {
+        let quick = !listening && trimmed.split(whereSeparator: \.isWhitespace).count <= 12 && !trimmed.contains("\n")
+        if quick, let item = Sorter.quickAdd(trimmed) {
             Router.shared.showAdded(item)
             text = ""
             dismiss()
@@ -232,17 +355,19 @@ struct LivePreview: View {
     let readings: [QuickParse.Reading]
 
     var body: some View {
+        let categories = AgendaStore.shared.categories
+        let fallback = categories.first(where: \.isInbox) ?? categories.first ?? Category.inbox
+        let categoriesByID = Dictionary(categories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(readings.enumerated()), id: \.offset) { _, reading in
-                row(reading)
+                row(reading, list: categoriesByID[reading.item.categoryID] ?? fallback)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
 
-    private func row(_ reading: QuickParse.Reading) -> some View {
+    private func row(_ reading: QuickParse.Reading, list: Category) -> some View {
         let item = reading.item
-        let list = AgendaStore.shared.category(item.categoryID)
         return VStack(alignment: .leading, spacing: 6) {
             Text(item.title)
                 .font(.subheadline.weight(.semibold))
@@ -267,7 +392,7 @@ struct LivePreview: View {
     }
 
     /// The words as heard, with days and times, lists and tags picked out in colour.
-    static func highlighted(_ text: String, readings: [QuickParse.Reading]) -> AttributedString {
+    nonisolated static func highlighted(_ text: String, readings: [QuickParse.Reading], categories: [Category]) -> AttributedString {
         var result = AttributedString(text)
         var searchFrom = result.startIndex
         func mark(_ phrase: String, _ colour: Color) {
@@ -279,9 +404,10 @@ struct LivePreview: View {
             result[range].foregroundColor = colour
             result[range].backgroundColor = colour.opacity(0.14)
         }
-        let store = AgendaStore.shared
+        let fallback = categories.first(where: \.isInbox) ?? categories.first ?? Category.inbox
+        let categoriesByID = Dictionary(categories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for reading in readings {
-            let list = store.category(reading.item.categoryID)
+            let list = categoriesByID[reading.item.categoryID] ?? fallback
             reading.whenPhrases.forEach { mark($0, .red) }
             reading.listPhrases.forEach { mark($0, list.tint) }
             reading.tagPhrases.forEach { mark($0, .purple) }
@@ -296,9 +422,10 @@ struct LivePreview: View {
 }
 
 struct Waveform: View {
-    let levels: [Float]
+    let meter: AudioMeter
 
     var body: some View {
+        let levels = meter.levels
         HStack(alignment: .center, spacing: 4) {
             ForEach(levels.indices, id: \.self) { index in
                 Capsule()

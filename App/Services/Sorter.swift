@@ -126,7 +126,8 @@ enum Sorter {
         if !drop.link.isEmpty { prompt += "\nLink: \(drop.link)" }
         prompt += ":\n\n\(String(drop.text.prefix(12000)))"
         var outcome = await run(system: task, prompt: prompt, fallbackText: drop.comment.isEmpty ? drop.text : drop.comment,
-                                categories: categories, source: .shared, now: now, model: Claude.sonnet, maxTokens: 4000)
+                                categories: categories, source: .shared, now: now, model: Claude.sonnet, maxTokens: 4000,
+                                timeout: Claude.shareTimeout)
         for index in outcome.proposals.indices where outcome.proposals[index].item.link.isEmpty {
             outcome.proposals[index].item.link = drop.link
         }
@@ -134,13 +135,15 @@ enum Sorter {
     }
 
     private static func run(system: String, prompt: String, fallbackText: String, categories: [Category],
-                            source: Item.Source, now: Date, model: String, maxTokens: Int) async -> Outcome {
+                            source: Item.Source, now: Date, model: String, maxTokens: Int,
+                            timeout: TimeInterval = Claude.sortTimeout) async -> Outcome {
         var note: String?
         if KeyStore.hasClaudeKey {
             do {
                 let result = try await Claude.structured(SortedDump.self, model: model, system: system,
                                                          content: [["type": "text", "text": prompt]],
-                                                         schema: schema, effort: "low", maxTokens: maxTokens)
+                                                         schema: schema, effort: "low", maxTokens: maxTokens,
+                                                         timeout: timeout)
                 return Outcome(proposals: proposals(from: result, categories: categories, source: source, now: now,
                                                     said: fallbackText))
             } catch {
@@ -165,10 +168,16 @@ enum Sorter {
         return Outcome(proposals: basicSplit(fallbackText, categories: categories, source: source, now: now), note: note)
     }
 
+    @MainActor
+    private static var cachedVocabulary: (revision: Int, words: [String])?
+
     /// Names, tags, list names and medicines the owner uses, so speech and sorting spell them his way.
     @MainActor
     static func vocabulary() -> [String] {
         let store = AgendaStore.shared
+        if let cached = cachedVocabulary, cached.revision == store.revision {
+            return cached.words
+        }
         var words = ["Injection", "pod", "Trio", "the firm"]
         words += store.categories.map(\.name)
         words += store.data.routines.map(\.title)
@@ -178,11 +187,13 @@ enum Sorter {
             words += QuickParse.people(in: item.title)
         }
         var seen = Set<String>()
-        return words.filter { word in
+        let result = words.filter { word in
             let key = word.lowercased()
             guard !key.isEmpty, word.count <= 40 else { return false }
             return seen.insert(key).inserted
         }
+        cachedVocabulary = (store.revision, result)
+        return result
     }
 
     // MARK: - Instructions
