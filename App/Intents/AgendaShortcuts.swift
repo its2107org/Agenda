@@ -16,6 +16,9 @@ struct AddToDoIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let store = AgendaStore.shared
         store.reload()
+        if store.fileUnreadable {
+            return .result(dialog: "Unlock your iPhone first, then try again.")
+        }
         guard let item = Sorter.quickAdd(text, source: .siri) else {
             return .result(dialog: "I didn't catch that.")
         }

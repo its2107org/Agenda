@@ -97,9 +97,9 @@ final class CalendarLink {
         let event = item.calendarEventID.flatMap { eventStore.event(withIdentifier: $0) } ?? EKEvent(eventStore: eventStore)
         if event.calendar == nil { event.calendar = eventStore.defaultCalendarForNewEvents }
         event.title = item.title
-        event.startDate = start
         event.isAllDay = !item.hasTime
         if item.hasTime {
+            event.startDate = start
             event.endDate = item.end ?? start.addingTimeInterval(2 * 3600)
         } else {
             // All-day: the end is the last day itself (a next-midnight end makes it two days long).

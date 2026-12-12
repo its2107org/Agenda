@@ -124,16 +124,24 @@ enum Nudges {
         }.joined(separator: "\n")
     }
 
-    private static var rebuilding: Task<Void, Never>?
+    private static var tail: Task<Void, Never>?
 
-    /// Makes the waiting alerts and alarms match the list. One rebuild at a time: a second call waits
-    /// for the first, so launch and coming back to the app can't both cancel and recreate alarms.
-    static func rescheduleAll(now: Date? = nil) async {
-        while let running = rebuilding { await running.value }
-        let task = Task { await rebuild(now: now ?? Date()) }
-        rebuilding = task
+    /// Runs alarm and alert work one piece at a time, in the order asked, so launch, coming back to
+    /// the app and alarm buttons can't cancel and recreate each other's alarms.
+    static func inTurn(_ work: @escaping @MainActor () async -> Void) async {
+        let previous = tail
+        let task = Task { @MainActor in
+            await previous?.value
+            await work()
+        }
+        tail = task
         await task.value
-        if rebuilding == task { rebuilding = nil }
+        if tail == task { tail = nil }
+    }
+
+    /// Makes the waiting alerts and alarms match the list.
+    static func rescheduleAll(now: Date? = nil) async {
+        await inTurn { await rebuild(now: now ?? Date()) }
     }
 
     /// For widget buttons, Siri and alarm buttons: finish the alerts and the save before iOS
@@ -142,11 +150,15 @@ enum Nudges {
         pending?.cancel()
         pending = nil
         await rescheduleAll()
-        AgendaStore.shared.flushPending()
+        guard !AgendaStore.shared.fileUnreadable else { return }
+        AgendaStore.shared.writeSnapshot()
+        AgendaStore.flushToDisk()
     }
 
     private static func rebuild(now: Date) async {
         let store = AgendaStore.shared
+        // Before the phone's first unlock the list can't be read: leave every alarm and alert as it is.
+        guard !store.fileUnreadable else { return }
         let center = UNUserNotificationCenter.current()
 
         let alarmsAllowed = AlarmManager.shared.authorizationState == .authorized
@@ -320,14 +332,21 @@ enum Nudges {
             if renamed {
                 keep = false
             } else if routine.nextDue > now {
-                // Waiting for the next time: keep it if an alarm is already set for exactly then.
-                keep = live.contains { id in
-                    if case .fixed(let date)? = byID[id]?.schedule { return abs(date.timeIntervalSince(routine.nextDue)) < 1 }
+                // Waiting for the next time: keep it if the one alarm is set for exactly then.
+                keep = live.count == 1 && {
+                    if case .fixed(let date)? = byID[live[0]]?.schedule { return abs(date.timeIntervalSince(routine.nextDue)) < 1 }
                     return false
-                }
+                }()
             } else {
-                // Already due: any waiting alarm is the snooze or the first ring, so leave it be.
-                keep = !live.isEmpty
+                // Already due: keep the one alarm if it's ringing or is a snooze due within the nag gap
+                // (not one left over from a later time the reminder was moved from).
+                let snoozeLimit = now.addingTimeInterval(TimeInterval(max(routine.nagMinutes, 1) * 60) + 60)
+                keep = live.count == 1 && {
+                    guard let alarm = byID[live[0]] else { return false }
+                    if alarm.state == .alerting { return true }
+                    if case .fixed(let date)? = alarm.schedule { return date <= snoozeLimit }
+                    return false
+                }()
             }
             alarmSignatures[routine.id] = look
             if keep {
@@ -449,12 +468,18 @@ struct AlarmStoppedIntent: LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let store = AgendaStore.shared
-        store.reload()
-        if let id = UUID(uuidString: routineID), let routine = store.routine(id), routine.isDue() {
+        let routineID = self.routineID
+        // In turn with alarm syncing, so a sync can't mistake the new snooze for a stray alarm.
+        await Nudges.inTurn {
+            let store = AgendaStore.shared
+            store.reload()
+            guard let id = UUID(uuidString: routineID), let routine = store.routine(id), routine.isDue(),
+                  routine.useAlarm, !routine.isPaused else { return }
             let next = Date().addingTimeInterval(TimeInterval(max(routine.nagMinutes, 1) * 60))
             if let alarmID = await Nudges.scheduleAlarm(for: routine, at: next) {
-                store.setAlarmIDs(routine.alarmIDs + [alarmID], for: id)
+                // Re-read: the reminder may have changed while the alarm was being set.
+                let fresh = store.routine(id)?.alarmIDs ?? []
+                store.setAlarmIDs(fresh + [alarmID], for: id)
                 store.flushPending()
             }
         }

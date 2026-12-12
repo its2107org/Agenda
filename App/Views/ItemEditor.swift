@@ -86,6 +86,7 @@ struct ItemFields: View {
                 Label("Tags", systemImage: "number")
             }
             .textInputAutocapitalization(.words)
+            .onChange(of: item.id) { tagDraft = nil }
         }
 
         Section {

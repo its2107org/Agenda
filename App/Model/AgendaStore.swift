@@ -68,7 +68,7 @@ final class AgendaStore {
     private enum ReadResult { case loaded(AgendaData), missing, locked, damaged }
 
     /// True while the save file exists but couldn't be read; saving is held off until it can.
-    @ObservationIgnored private var fileUnreadable = false
+    @ObservationIgnored private(set) var fileUnreadable = false
 
     private static func readFile() -> ReadResult {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return .missing }
@@ -101,6 +101,9 @@ final class AgendaStore {
                 AgendaStore.writer.sync { AgendaStore.savedFileDate = date }
                 data = saved
                 revision += 1
+                // Now the list is readable, bring widgets, alarms and alerts back in line.
+                writeSnapshotSoon()
+                Nudges.scheduleSoon()
             case .damaged:
                 fileUnreadable = false
                 AgendaStore.keepDamagedCopy()
@@ -134,6 +137,7 @@ final class AgendaStore {
                 AgendaStore.savedFileDate = AgendaStore.fileDate()
             }
         }
+        guard !fileUnreadable else { return }
         writeSnapshotSoon()
         if reschedule && !inMemory { Nudges.scheduleSoon() }
     }
@@ -513,6 +517,7 @@ final class AgendaStore {
     }
 
     func writeSnapshot() {
+        guard !fileUnreadable else { return }
         snapshotTask?.cancel()
         snapshotTask = nil
         makeSnapshot().save()
