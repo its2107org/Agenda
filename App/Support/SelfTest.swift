@@ -92,6 +92,15 @@ enum SelfTest {
         var keyed = cats
         if let index = keyed.firstIndex(where: { $0.id == "health" }) { keyed[index].hint = "gym, physio" }
         check("list keywords the owner set", QuickParse.item(from: "Gym tomorrow morning", categories: keyed, now: now)?.categoryID == "health")
+        if let work = cats.first(where: { $0.id == "work" }) {
+            check("AI filing kept when a day follows the list", QuickParse.mentions(work, in: "Book flights for work tomorrow"))
+            check("AI filing dropped when the list wasn't named", !QuickParse.mentions(work, in: "Book flights tomorrow"))
+        }
+        check("repeats and bookings go to the sorter", Sorter.needsSorting("Pay rent on the 1st of every month")
+              && Sorter.needsSorting("Dinner at Via Carota Fri 7:30pm") && !Sorter.needsSorting("Respond to John tonight"))
+        let later = Calendar.current.date(byAdding: .day, value: 3, to: now)!
+        check("day words count from the given time", DateWords.short(Calendar.current.date(byAdding: .day, value: 1, to: later)!, hasTime: false, now: later) == "Tomorrow"
+              && DateWords.dayHeading(later, now: later) == "Today")
         let reading = QuickParse.read("Respond to John TN #work", categories: cats, now: now)
         check("live preview knows what it read", reading?.whenPhrases.first?.lowercased() == "tonight"
               && reading?.listPhrases == ["#work"] && reading?.filed == true, "\(String(describing: reading?.whenPhrases))")

@@ -118,7 +118,7 @@ final class LiveTranscriber {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
-                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                                    options: [.defaultToSpeaker, .allowBluetooth, .duckOthers])
             try session.setActive(true, options: [])
             isRunning = true
         } catch {

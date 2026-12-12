@@ -125,7 +125,10 @@ enum Sorter {
         if !drop.comment.isEmpty { prompt += " (the owner added: \"\(drop.comment)\")" }
         if !drop.link.isEmpty { prompt += "\nLink: \(drop.link)" }
         prompt += ":\n\n\(String(drop.text.prefix(12000)))"
+        // The owner's comment and the start of what was shared both count as their words for filing.
+        let said = [drop.comment, String(drop.text.prefix(4000))].filter { !$0.isEmpty }.joined(separator: "\n")
         var outcome = await run(system: task, prompt: prompt, fallbackText: drop.comment.isEmpty ? drop.text : drop.comment,
+                                said: said,
                                 categories: categories, source: .shared, now: now, model: Claude.sonnet, maxTokens: 4000,
                                 timeout: Claude.shareTimeout)
         for index in outcome.proposals.indices where outcome.proposals[index].item.link.isEmpty {
@@ -134,9 +137,10 @@ enum Sorter {
         return outcome
     }
 
-    private static func run(system: String, prompt: String, fallbackText: String, categories: [Category],
-                            source: Item.Source, now: Date, model: String, maxTokens: Int,
+    private static func run(system: String, prompt: String, fallbackText: String, said: String? = nil,
+                            categories: [Category], source: Item.Source, now: Date, model: String, maxTokens: Int,
                             timeout: TimeInterval = Claude.sortTimeout) async -> Outcome {
+        let said = said ?? fallbackText
         var note: String?
         if KeyStore.hasClaudeKey {
             do {
@@ -145,7 +149,7 @@ enum Sorter {
                                                          schema: schema, effort: "low", maxTokens: maxTokens,
                                                          timeout: timeout)
                 return Outcome(proposals: proposals(from: result, categories: categories, source: source, now: now,
-                                                    said: fallbackText))
+                                                    said: said))
             } catch {
                 note = "Claude couldn't help (\((error as? LocalizedError)?.errorDescription ?? "error")), so this was sorted on your phone."
             }
@@ -157,7 +161,7 @@ enum Sorter {
                 let response = try await session.respond(to: prompt, generating: SortedDump.self,
                                                          options: GenerationOptions(temperature: 0.1))
                 let result = proposals(from: response.content, categories: categories, source: source, now: now,
-                                       said: fallbackText)
+                                       said: said)
                 if !result.isEmpty { return Outcome(proposals: result, note: note) }
             } catch {
                 note = note ?? "Your phone's built-in AI couldn't sort this one, so it's been split up simply."
@@ -170,6 +174,16 @@ enum Sorter {
 
     @MainActor
     private static var cachedVocabulary: (revision: Int, words: [String])?
+
+    /// A short line that still needs the sorter: something that repeats (it becomes a standing
+    /// reminder) or a booking (it becomes an event), which a quick add can't make.
+    static func needsSorting(_ text: String) -> Bool {
+        let lower = " " + text.lowercased() + " "
+        let cues = [" every ", " each week", " each month", " weekly", " monthly", " daily", " fortnightly",
+                    " dinner at ", " lunch at ", " breakfast at ", " flight", " reservation", " booking", " booked ",
+                    " appointment", " table for ", " tickets for ", " hotel "]
+        return cues.contains { lower.contains($0) }
+    }
 
     /// Names, tags, list names and medicines the owner uses, so speech and sorting spell them his way.
     @MainActor

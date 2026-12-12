@@ -176,6 +176,7 @@ enum Nudges {
             }
         }
         center.removeAllPendingNotificationRequests()
+        await clearFinishedBanners(store: store, now: now)
         lastSignature = signature
         for plan in plans {
             let content = UNMutableNotificationContent()
@@ -191,6 +192,29 @@ enum Nudges {
             try? await center.add(UNNotificationRequest(identifier: plan.id, content: content, trigger: trigger))
         }
         try? await center.setBadgeCount(lateCount)
+    }
+
+    /// Takes banners off the Lock Screen once they no longer apply: the to-do was ticked off, moved
+    /// later or deleted, or the reminder was done (so four "Still to do: Injection" banners don't pile up).
+    private static func clearFinishedBanners(store: AgendaStore, now: Date) async {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications().map(\.request.identifier)
+        func uuid(after prefix: String, in id: String) -> UUID? {
+            guard id.hasPrefix(prefix) else { return nil }
+            return UUID(uuidString: String(id.dropFirst(prefix.count).prefix(36)))
+        }
+        let stale = delivered.filter { id in
+            if let itemID = uuid(after: "item-", in: id) ?? uuid(after: "event-", in: id) {
+                guard let item = store.item(itemID), !item.isDone else { return true }
+                return (item.due ?? .distantPast) > now.addingTimeInterval(60)
+            }
+            if let routineID = uuid(after: "routine-", in: id) {
+                guard let routine = store.routine(routineID) else { return true }
+                return !routine.isDue(now: now)
+            }
+            return false
+        }
+        if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
     }
 
     /// Works out which notifications to send, most important first, within iOS's limit.

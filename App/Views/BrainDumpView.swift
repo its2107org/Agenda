@@ -20,6 +20,8 @@ struct BrainDumpView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var listening = false
     @State private var text = ""
+    /// What was already there when listening (re)started, so talking again adds to it rather than wiping it.
+    @State private var spokenPrefix = ""
     @State private var problem: String?
     @State private var transcriber = LiveTranscriber()
     @State private var meter = AudioMeter()
@@ -95,7 +97,9 @@ struct BrainDumpView: View {
         }
         .task {
             let meter = self.meter
-            transcriber.onUpdate = { words in text = words }
+            transcriber.onUpdate = { words in
+                text = spokenPrefix.isEmpty ? words : (words.isEmpty ? spokenPrefix : spokenPrefix + " " + words)
+            }
             transcriber.onLevel = { [weak meter] value in
                 Task { @MainActor in
                     meter?.push(value)
@@ -118,6 +122,7 @@ struct BrainDumpView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         hasNonEmptyText = !trimmed.isEmpty
         quickAddEligible = !text.contains("\n") && text.split(whereSeparator: \.isWhitespace).count <= 12
+            && !Sorter.needsSorting(text)
     }
 
     private func schedulePreviewUpdate(immediate: Bool = false) {
@@ -253,6 +258,7 @@ struct BrainDumpView: View {
 
     private func startListeningNow() async {
         problem = nil
+        spokenPrefix = text.trimmingCharacters(in: .whitespacesAndNewlines)
         listening = true
         transcriber.vocabulary = Sorter.vocabulary()
         if KeyStore.hasClaudeKey { Claude.warmUp() }
@@ -268,14 +274,17 @@ struct BrainDumpView: View {
     }
 
     private func finishListening() async {
-        let words = Demo.isOn ? text : await transcriber.stop()
+        let heard = Demo.isOn ? text : await transcriber.stop()
         listening = false
+        let words = (Demo.isOn || spokenPrefix.isEmpty) ? heard
+            : (heard.isEmpty ? spokenPrefix : spokenPrefix + " " + heard)
         let final = (words.isEmpty ? text : words).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !final.isEmpty else { return }
         // One short thing ("respond to John tonight") is added straight away; a ramble gets sorted.
         let sentences = QuickParse.expandShorthand(final).split(whereSeparator: { ".!?\n".contains($0) }).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         if !Demo.isOn, final.split(whereSeparator: \.isWhitespace).count <= 14, sentences.count <= 1,
-           !final.lowercased().contains(" and also "), let item = Sorter.quickAdd(final, source: .voice) {
+           !final.lowercased().contains(" and also "), !Sorter.needsSorting(final),
+           let item = Sorter.quickAdd(final, source: .voice) {
             Router.shared.showAdded(item)
             dismiss()
             return
@@ -340,6 +349,7 @@ struct BrainDumpView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let quick = !listening && trimmed.split(whereSeparator: \.isWhitespace).count <= 12 && !trimmed.contains("\n")
+            && !Sorter.needsSorting(trimmed)
         if quick, let item = Sorter.quickAdd(trimmed) {
             Router.shared.showAdded(item)
             text = ""

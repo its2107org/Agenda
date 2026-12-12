@@ -7,10 +7,11 @@ enum DateWords {
     static func short(_ date: Date, hasTime: Bool, now: Date = Date()) -> String {
         let calendar = Calendar.current
         let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDate(date, inSameDayAs: now) { return hasTime ? time : "Today" }
-        if calendar.isDateInTomorrow(date) { return hasTime ? "Tomorrow \(time)" : "Tomorrow" }
-        if calendar.isDateInYesterday(date) { return hasTime ? "Yesterday \(time)" : "Yesterday" }
+        // Counted from `now` (not the clock), so widget entries for later times label days correctly.
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        if days == 0 { return hasTime ? time : "Today" }
+        if days == 1 { return hasTime ? "Tomorrow \(time)" : "Tomorrow" }
+        if days == -1 { return hasTime ? "Yesterday \(time)" : "Yesterday" }
         let day: String
         if days > 0 && days < 7 {
             day = date.formatted(.dateTime.weekday(.wide))
@@ -24,8 +25,9 @@ enum DateWords {
 
     static func dayHeading(_ date: Date, now: Date = Date()) -> String {
         let calendar = Calendar.current
-        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
-        if calendar.isDateInTomorrow(date) { return "Tomorrow" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        if days == 0 { return "Today" }
+        if days == 1 { return "Tomorrow" }
         return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
     }
 
