@@ -549,11 +549,16 @@ enum QuickParse {
     static func mentions(_ category: Category, in text: String) -> Bool {
         if category.isInbox { return true }
         let expanded = expandShorthand(text)
-        // Take the days and times out first, so "for work tomorrow" counts as naming the work list.
-        var withoutWhen = expanded
-        _ = findWhen(in: &withoutWhen, now: Date(), calendar: .current)
-        var copy = " " + withoutWhen + " "
+        var copy = " " + expanded + " "
         if listMention(in: &copy, categories: [category]) != nil { return true }
+        // Then each thing said with its day and time taken out, so "for work tomorrow" counts too.
+        for piece in pieces(of: expanded) {
+            var withoutWhen = piece
+            // A piece can hold more than one day or time ("tomorrow at 3pm … Friday"): take them all out.
+            for _ in 0..<4 where findWhen(in: &withoutWhen, now: Date(), calendar: .current) != nil {}
+            var trimmed = " " + withoutWhen + " "
+            if listMention(in: &trimmed, categories: [category]) != nil { return true }
+        }
         if keywordMatch(in: text, categories: [category]) != nil { return true }
         let hashes = matches(looseHashtagRegex, in: expanded).map { $0.groups[0] }
         return hashes.contains { QuickParse.category(named: $0, in: [category]) != nil }

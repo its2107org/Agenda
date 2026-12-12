@@ -167,6 +167,7 @@ enum Nudges {
         let plans = plan(store: store, alarmsAllowed: alarmsAllowed, now: now)
         let lateCount = store.overdue(now: now).count + store.routines.filter { $0.isDue(now: now) }.count
         let signature = signature(of: plans, now: now)
+        await clearFinishedBanners(store: store, now: now)
         if signature == lastSignature {
             // Same plan; only redo it if some alerts have gone off since (or iOS dropped them).
             let waiting = Set(await center.pendingNotificationRequests().map(\.identifier))
@@ -176,7 +177,6 @@ enum Nudges {
             }
         }
         center.removeAllPendingNotificationRequests()
-        await clearFinishedBanners(store: store, now: now)
         lastSignature = signature
         for plan in plans {
             let content = UNMutableNotificationContent()
@@ -204,9 +204,16 @@ enum Nudges {
             return UUID(uuidString: String(id.dropFirst(prefix.count).prefix(36)))
         }
         let stale = delivered.filter { id in
-            if let itemID = uuid(after: "item-", in: id) ?? uuid(after: "event-", in: id) {
-                guard let item = store.item(itemID), !item.isDone else { return true }
-                return (item.due ?? .distantPast) > now.addingTimeInterval(60)
+            let soon = now.addingTimeInterval(60)
+            if let itemID = uuid(after: "item-", in: id) {
+                guard let item = store.item(itemID), !item.isDone, item.remind, let due = item.due else { return true }
+                return due > soon
+            }
+            if let itemID = uuid(after: "event-", in: id) {
+                // The heads-up arrives before the booking: keep it until then unless it moved later.
+                guard let item = store.item(itemID), item.isEvent, !item.isDone, item.remind,
+                      bookingLead > 0, let due = item.due else { return true }
+                return due.addingTimeInterval(-Double(bookingLead) * 60) > soon
             }
             if let routineID = uuid(after: "routine-", in: id) {
                 guard let routine = store.routine(routineID) else { return true }

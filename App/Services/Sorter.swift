@@ -125,10 +125,9 @@ enum Sorter {
         if !drop.comment.isEmpty { prompt += " (the owner added: \"\(drop.comment)\")" }
         if !drop.link.isEmpty { prompt += "\nLink: \(drop.link)" }
         prompt += ":\n\n\(String(drop.text.prefix(12000)))"
-        // The owner's comment and the start of what was shared both count as their words for filing.
-        let said = [drop.comment, String(drop.text.prefix(4000))].filter { !$0.isEmpty }.joined(separator: "\n")
+        // The owner's comment counts as their words for filing; in what was shared, only list keywords they set.
         var outcome = await run(system: task, prompt: prompt, fallbackText: drop.comment.isEmpty ? drop.text : drop.comment,
-                                said: said,
+                                said: drop.comment, keywordText: String(drop.text.prefix(4000)),
                                 categories: categories, source: .shared, now: now, model: Claude.sonnet, maxTokens: 4000,
                                 timeout: Claude.shareTimeout)
         for index in outcome.proposals.indices where outcome.proposals[index].item.link.isEmpty {
@@ -138,7 +137,7 @@ enum Sorter {
     }
 
     private static func run(system: String, prompt: String, fallbackText: String, said: String? = nil,
-                            categories: [Category], source: Item.Source, now: Date, model: String, maxTokens: Int,
+                            keywordText: String? = nil, categories: [Category], source: Item.Source, now: Date, model: String, maxTokens: Int,
                             timeout: TimeInterval = Claude.sortTimeout) async -> Outcome {
         let said = said ?? fallbackText
         var note: String?
@@ -149,7 +148,7 @@ enum Sorter {
                                                          schema: schema, effort: "low", maxTokens: maxTokens,
                                                          timeout: timeout)
                 return Outcome(proposals: proposals(from: result, categories: categories, source: source, now: now,
-                                                    said: said))
+                                                    said: said, keywordText: keywordText))
             } catch {
                 note = "Claude couldn't help (\((error as? LocalizedError)?.errorDescription ?? "error")), so this was sorted on your phone."
             }
@@ -161,7 +160,7 @@ enum Sorter {
                 let response = try await session.respond(to: prompt, generating: SortedDump.self,
                                                          options: GenerationOptions(temperature: 0.1))
                 let result = proposals(from: response.content, categories: categories, source: source, now: now,
-                                       said: said)
+                                       said: said, keywordText: keywordText)
                 if !result.isEmpty { return Outcome(proposals: result, note: note) }
             } catch {
                 note = note ?? "Your phone's built-in AI couldn't sort this one, so it's been split up simply."
@@ -178,11 +177,20 @@ enum Sorter {
     /// A short line that still needs the sorter: something that repeats (it becomes a standing
     /// reminder) or a booking (it becomes an event), which a quick add can't make.
     static func needsSorting(_ text: String) -> Bool {
-        let lower = " " + text.lowercased() + " "
-        let cues = [" every ", " each week", " each month", " weekly", " monthly", " daily", " fortnightly",
-                    " dinner at ", " lunch at ", " breakfast at ", " flight", " reservation", " booking", " booked ",
-                    " appointment", " table for ", " tickets for ", " hotel "]
-        return cues.contains { lower.contains($0) }
+        let lower = " " + text.lowercased().trimmingCharacters(in: .whitespaces) + " "
+        // Clearly repeating: it should become a standing reminder.
+        let repeats = [" every ", " each day", " each week", " each month", " fortnightly", " daily "]
+        if repeats.contains(where: { lower.contains($0) }) { return true }
+        // A booking with a when ("Dinner at Via Carota Fri 7:30pm"), not a to-do about one ("Book flights").
+        let taskVerbs = ["book", "buy", "get", "find", "make", "cancel", "reschedule", "check", "search", "confirm",
+                         "arrange", "sort", "organise", "organize", "plan", "look"]
+        let firstWord = lower.split(separator: " ").first.map(String.init) ?? ""
+        if taskVerbs.contains(firstWord) { return false }
+        let bookings = [" dinner at ", " lunch at ", " breakfast at ", " drinks at ", " flight", " reservation",
+                        " appointment", " table for ", " hotel"]
+        guard bookings.contains(where: { lower.contains($0) }) else { return false }
+        let days = [" today", " tonight", " tomorrow", " mon", " tue", " wed", " thu", " fri", " sat", " sun"]
+        return lower.contains(where: \.isNumber) || days.contains(where: { lower.contains($0) })
     }
 
     /// Names, tags, list names and medicines the owner uses, so speech and sorting spell them his way.
@@ -295,14 +303,16 @@ enum Sorter {
 
     /// `said` is the owner's own words: a list the AI picked only counts if those words point at it.
     static func proposals(from result: SortedDump, categories: [Category], source: Item.Source,
-                          now: Date = Date(), said: String? = nil) -> [Proposal] {
+                          now: Date = Date(), said: String? = nil, keywordText: String? = nil) -> [Proposal] {
         let calendar = Calendar.current
         let validIDs = Set(categories.map(\.id))
         let fallbackID = categories.first(where: \.isInbox)?.id ?? categories.first?.id ?? Category.inboxID
         func filed(_ id: String) -> String {
             guard validIDs.contains(id) else { return fallbackID }
             guard let said, let category = categories.first(where: { $0.id == id }) else { return id }
-            return QuickParse.mentions(category, in: said) ? id : fallbackID
+            if QuickParse.mentions(category, in: said) { return id }
+            if let keywordText, QuickParse.keywordMatch(in: keywordText, categories: [category]) != nil { return id }
+            return fallbackID
         }
 
         return result.items.compactMap { entry in

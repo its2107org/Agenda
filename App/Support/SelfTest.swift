@@ -95,9 +95,12 @@ enum SelfTest {
         if let work = cats.first(where: { $0.id == "work" }) {
             check("AI filing kept when a day follows the list", QuickParse.mentions(work, in: "Book flights for work tomorrow"))
             check("AI filing dropped when the list wasn't named", !QuickParse.mentions(work, in: "Book flights tomorrow"))
+            check("AI filing kept in a later sentence", QuickParse.mentions(work, in: "Call Sam tomorrow at 3pm. Also book flights for work Friday."))
         }
         check("repeats and bookings go to the sorter", Sorter.needsSorting("Pay rent on the 1st of every month")
-              && Sorter.needsSorting("Dinner at Via Carota Fri 7:30pm") && !Sorter.needsSorting("Respond to John tonight"))
+              && Sorter.needsSorting("Dinner at Via Carota Fri 7:30pm") && !Sorter.needsSorting("Respond to John tonight")
+              && !Sorter.needsSorting("Book flights next week") && !Sorter.needsSorting("Finish the monthly report")
+              && !Sorter.needsSorting("Book a table for Sam's birthday"))
         let later = Calendar.current.date(byAdding: .day, value: 3, to: now)!
         check("day words count from the given time", DateWords.short(Calendar.current.date(byAdding: .day, value: 1, to: later)!, hasTime: false, now: later) == "Tomorrow"
               && DateWords.dayHeading(later, now: later) == "Today")
