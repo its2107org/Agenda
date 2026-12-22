@@ -130,6 +130,13 @@ enum Sorter {
                                 said: drop.comment, keywordText: String(drop.text.prefix(4000)),
                                 categories: categories, source: .shared, now: now, model: Claude.sonnet, maxTokens: 4000,
                                 timeout: Claude.shareTimeout)
+        // Only a link, and nothing could be made of it: keep it as something to look at, rather than lose it.
+        if outcome.proposals.isEmpty, let host = URL(string: drop.link)?.host() {
+            let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            var item = Item(title: "Look at \(site)", categoryID: Category.inboxID)
+            item.source = .shared
+            outcome.proposals = [Proposal(item: item)]
+        }
         for index in outcome.proposals.indices where outcome.proposals[index].item.link.isEmpty {
             outcome.proposals[index].item.link = drop.link
         }

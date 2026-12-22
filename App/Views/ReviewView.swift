@@ -35,7 +35,7 @@ struct ReviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { close() }
+                    Button("Cancel", systemImage: "xmark") { cancel() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add \(chosen.count)") { addAll() }
@@ -103,6 +103,15 @@ struct ReviewView: View {
                     .listRowBackground(Color.clear)
             }
         }
+    }
+
+    private func cancel() {
+        if router.isSorting {
+            router.stopSorting()
+            // Some were already sorted: show them rather than throw them away unseen.
+            guard router.proposals.isEmpty else { return }
+        }
+        close()
     }
 
     private func close() {

@@ -38,7 +38,7 @@ struct RootView: View {
         }
         .animation(.snappy, value: router.toast)
         .onChange(of: AgendaStore.shared.revision) { router.refreshToast() }
-        .sheet(item: $router.sheet) { sheet in
+        .sheet(item: $router.sheet, onDismiss: { router.sheetClosed() }) { sheet in
             switch sheet {
             case .brainDump(let listening):
                 BrainDumpView(startListening: listening)

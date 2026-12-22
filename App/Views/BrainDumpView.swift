@@ -28,6 +28,8 @@ struct BrainDumpView: View {
     @FocusState private var typing: Bool
     /// Handed over or turned down, so late words from the microphone aren't kept as a draft.
     @State private var finished = false
+    /// "Sort it" was tapped and the last words are still coming in.
+    @State private var finishing = false
     @State private var draftSaved = Date.distantPast
 
     /// Cached live-preview state, recomputed off the main thread at most every ~0.3s.
@@ -265,6 +267,7 @@ struct BrainDumpView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("Stop and edit the words")
+                .disabled(finishing)
 
                 Button {
                     Task { await finishListening() }
@@ -274,7 +277,7 @@ struct BrainDumpView: View {
                         .frame(maxWidth: .infinity, minHeight: 54)
                 }
                 .buttonStyle(.glassProminent)
-                .disabled(text.isEmpty && !Demo.isOn)
+                .disabled(finishing || (text.isEmpty && !Demo.isOn))
             }
             .padding(.bottom, 8)
         }
@@ -298,7 +301,12 @@ struct BrainDumpView: View {
     }
 
     private func finishListening() async {
+        guard !finishing, !finished else { return }
+        finishing = true
+        defer { finishing = false }
         let heard = Demo.isOn ? text : await transcriber.stop()
+        // Cancelled while the last words came in.
+        guard !finished else { return }
         listening = false
         let words = (Demo.isOn || spokenPrefix.isEmpty) ? heard
             : (heard.isEmpty ? spokenPrefix : spokenPrefix + " " + heard)
@@ -372,6 +380,7 @@ struct BrainDumpView: View {
     }
 
     private func submitTyped() {
+        guard !finished else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let quick = !listening && trimmed.split(whereSeparator: \.isWhitespace).count <= 12 && !trimmed.contains("\n")
