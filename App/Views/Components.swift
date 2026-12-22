@@ -198,10 +198,11 @@ struct RoutineRow: View {
             if !routine.isPaused {
                 Button {
                     // Not due yet: the sheet says so before anything is logged.
-                    if !routine.isDue() || routine.trackSites || (isEvery && Date().timeIntervalSince(routine.nextDue) > 3600) {
+                    if !routine.isDue() || routine.trackSites || (routine.trackSupply && routine.dosesLeft <= 0)
+                        || (isEvery && Date().timeIntervalSince(routine.nextDue) > 3600) {
                         completing = routine
                     } else {
-                        withAnimation(.snappy) { _ = store.markRoutineDone(routine.id) }
+                        withAnimation(.snappy) { _ = store.markRoutineDoneIfDue(routine.id) }
                     }
                 } label: {
                     Text("Done")

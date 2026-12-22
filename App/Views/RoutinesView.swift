@@ -94,6 +94,7 @@ struct RoutineDoneSheet: View {
     let routine: Routine
     @State private var site: String = ""
     @State private var restartFromNow = false
+    @State private var newPen = false
     private var store: AgendaStore { .shared }
 
     private var minutesLate: Int { Int(Date().timeIntervalSince(routine.nextDue) / 60) }
@@ -122,6 +123,13 @@ struct RoutineDoneSheet: View {
                         Text("You're \(RoutineSchedule.describe(hours: Double(minutesLate) / 60)) late. Turn this on to keep a full gap before the next one, or leave it off to stay on your usual days and times.")
                     }
                 }
+                if routine.trackSupply && routine.dosesLeft <= 0 {
+                    Section {
+                        Toggle("This dose is from a new pen", isOn: $newPen)
+                    } footer: {
+                        Text("Your last pen is empty. Turn this on if you've just started a new one, so the count stays right.")
+                    }
+                }
                 if !routine.isDue() {
                     Section {
                         Text("This isn't due yet. Marking it done now moves you on to the next one.")
@@ -137,7 +145,8 @@ struct RoutineDoneSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done", systemImage: "checkmark") {
-                        store.markRoutineDone(routine.id, site: routine.trackSites ? site : nil, restartFromNow: restartFromNow)
+                        store.markRoutineDone(routine.id, site: routine.trackSites ? site : nil, restartFromNow: restartFromNow,
+                                              newPen: newPen)
                         dismiss()
                     }
                 }

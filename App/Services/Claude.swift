@@ -63,7 +63,10 @@ enum Claude {
         var response = try await send(body, timeout: timeout)
         // Now and then an answer doesn't fit the fixed shape and Claude says so: asking again usually works.
         if response["stop_reason"] as? String == "schema_enforcement_failed" {
-            response = try await send(body, timeout: max(deadline.timeIntervalSinceNow, 0))
+            // Not worth a paid request that would be cut off before it can answer.
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 5 else { throw ClaudeError.timedOut }
+            response = try await send(body, timeout: remaining)
         }
         // Only a finished answer counts (not one that was cut short or declined).
         guard response["stop_reason"] as? String == "end_turn",

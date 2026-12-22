@@ -207,6 +207,8 @@ enum SelfTest {
             let after = store.markRoutineDoneIfDue(empty.id)
             check("a due one logs from the widget", after != nil && store.log.count == 2)
             check("an empty pen stays empty", after?.dosesLeft == 0, "\(after?.dosesLeft ?? -1)")
+            let fresh = store.markRoutineDone(empty.id, newPen: true)
+            check("first dose of a new pen counts", fresh.map { $0.dosesLeft == $0.dosesPerPen - 1 } == true)
         }
 
         // 5. Nudges stay within iOS's limit and say the right things.

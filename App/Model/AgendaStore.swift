@@ -310,7 +310,8 @@ final class AgendaStore {
 
     /// Marks a standing reminder as done. `restartFromNow` moves the rhythm so the next one is a full gap from now.
     @discardableResult
-    func markRoutineDone(_ id: UUID, site: String? = nil, restartFromNow: Bool = false, at now: Date = Date()) -> Routine? {
+    func markRoutineDone(_ id: UUID, site: String? = nil, restartFromNow: Bool = false, newPen: Bool = false,
+                         at now: Date = Date()) -> Routine? {
         guard var routine = routine(id) else { return nil }
         let usedSite = site ?? routine.suggestedSite
         data.log.append(LogEntry(routineID: routine.id, title: routine.title, dueDate: routine.nextDue, doneDate: now,
@@ -321,6 +322,7 @@ final class AgendaStore {
         }
         if let usedSite { routine.lastSite = usedSite }
         if routine.trackSupply {
+            if newPen { routine.dosesLeft = routine.dosesPerPen }
             // Never below empty, and never a new pen assumed: "Start a new pen" says when one is started.
             routine.dosesLeft = max(routine.dosesLeft - 1, 0)
         }
