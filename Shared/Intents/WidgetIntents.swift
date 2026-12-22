@@ -30,7 +30,7 @@ struct TickOffIntent: LiveActivityIntent {
         store.reload()
         if let uuid = UUID(uuidString: id) {
             if kind == WidgetSnapshot.Row.Kind.routine.rawValue {
-                store.markRoutineDone(uuid)
+                store.markRoutineDoneIfDue(uuid)
             } else {
                 store.setDone(uuid, true)
             }

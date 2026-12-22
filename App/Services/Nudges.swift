@@ -446,7 +446,7 @@ enum Nudges {
         switch action {
         case Action.done:
             if let itemID { store.setDone(itemID, true) }
-            if let routineID { store.markRoutineDone(routineID) }
+            if let routineID { store.markRoutineDoneIfDue(routineID) }
         case Action.laterHour:
             if let itemID { store.reschedule(itemID, to: Date().addingTimeInterval(3600), hasTime: true) }
         case Action.tomorrow:
@@ -491,7 +491,7 @@ struct RoutineDoneIntent: LiveActivityIntent {
         let store = AgendaStore.shared
         store.reload()
         if let id = UUID(uuidString: routineID) {
-            store.markRoutineDone(id)
+            store.markRoutineDoneIfDue(id)
             await Nudges.settle()
         }
         return .result()

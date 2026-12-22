@@ -321,8 +321,8 @@ final class AgendaStore {
         }
         if let usedSite { routine.lastSite = usedSite }
         if routine.trackSupply {
-            routine.dosesLeft -= 1
-            if routine.dosesLeft < 0 { routine.dosesLeft = routine.dosesPerPen - 1 }
+            // Never below empty, and never a new pen assumed: "Start a new pen" says when one is started.
+            routine.dosesLeft = max(routine.dosesLeft - 1, 0)
         }
         routine.lastDone = now
         if restartFromNow, case .every(let hours) = routine.schedule {
@@ -332,6 +332,14 @@ final class AgendaStore {
         }
         upsertRoutine(routine)
         return routine
+    }
+
+    /// Done from a widget, notification or alarm: counts only while the reminder is due, so a second tap or
+    /// an old banner can never log it twice or skip the next one.
+    @discardableResult
+    func markRoutineDoneIfDue(_ id: UUID, at now: Date = Date()) -> Routine? {
+        guard let routine = routine(id), routine.isDue(now: now.addingTimeInterval(1)) else { return nil }
+        return markRoutineDone(id, at: now)
     }
 
     func startNewPen(_ id: UUID) {

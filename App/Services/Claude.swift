@@ -26,7 +26,7 @@ enum ClaudeError: LocalizedError {
 
 /// Talks to Claude directly from the phone with the owner's own key.
 enum Claude {
-    static let sonnet = "claude-sonnet-5-5"
+    static let sonnet = "claude-sonnet-5-6"
     static let haiku = "claude-haiku-5-5"
     /// Total time (including retries) before giving up and falling back to on-device sorting.
     static let sortTimeout: TimeInterval = 25
@@ -59,8 +59,15 @@ enum Claude {
                 "format": ["type": "json_schema", "schema": schema]
             ]
         ]
-        let response = try await send(body, timeout: timeout)
-        guard let data = text(of: response).data(using: .utf8) else { throw ClaudeError.unreadable }
+        let deadline = Date().addingTimeInterval(timeout)
+        var response = try await send(body, timeout: timeout)
+        // Now and then an answer doesn't fit the fixed shape and Claude says so: asking again usually works.
+        if response["stop_reason"] as? String == "schema_enforcement_failed" {
+            response = try await send(body, timeout: max(deadline.timeIntervalSinceNow, 0))
+        }
+        // Only a finished answer counts (not one that was cut short or declined).
+        guard response["stop_reason"] as? String == "end_turn",
+              let data = text(of: response).data(using: .utf8) else { throw ClaudeError.unreadable }
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw ClaudeError.unreadable }
     }
 

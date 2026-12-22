@@ -198,6 +198,16 @@ enum SelfTest {
         check("injection spot rotates", afterDose?.lastSite == "Tummy (left)" && afterDose?.suggestedSite == "Tummy (right)",
               afterDose?.suggestedSite ?? "")
         check("pen count goes down", afterDose?.dosesLeft == 3)
+        check("a second tap logs nothing", store.markRoutineDoneIfDue(injection.id) == nil && store.log.count == 1
+              && store.routine(injection.id)?.nextDue == afterDose?.nextDue)
+        if var empty = store.routine(injection.id) {
+            empty.nextDue = Date().addingTimeInterval(-600)
+            empty.dosesLeft = 0
+            store.upsertRoutine(empty)
+            let after = store.markRoutineDoneIfDue(empty.id)
+            check("a due one logs from the widget", after != nil && store.log.count == 2)
+            check("an empty pen stays empty", after?.dosesLeft == 0, "\(after?.dosesLeft ?? -1)")
+        }
 
         // 5. Nudges stay within iOS's limit and say the right things.
         for n in 0..<80 {

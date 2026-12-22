@@ -65,6 +65,12 @@ extension WidgetSnapshot.Row {
         return time < date
     }
 
+    /// A repeating reminder can only be ticked off once it's due (to-dos any time).
+    func canTickOff(at date: Date) -> Bool {
+        guard kind == .routine else { return kind == .task }
+        return overdue || (time.map { $0 <= date } ?? false)
+    }
+
     func timeText(at date: Date) -> String? {
         guard let time else { return nil }
         let calendar = Calendar.current
@@ -228,6 +234,11 @@ struct WidgetRowView: View {
         HStack(spacing: 8) {
             if row.kind == .event {
                 Image(systemName: "calendar")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 20, height: 20)
+            } else if !row.canTickOff(at: date) {
+                Image(systemName: row.symbol)
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(tint)
                     .frame(width: 20, height: 20)
