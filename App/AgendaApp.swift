@@ -240,6 +240,8 @@ final class Router {
                 saveWaiting()
             }
             isSorting = false
+            // Finished behind another screen that has since closed.
+            if sheet == nil, !proposals.isEmpty { sheet = .review }
         }
     }
 
@@ -291,7 +293,7 @@ final class Router {
     func sheetClosed() {
         guard !Demo.isOn, !SelfTest.isRequested, !isSorting, sheet == nil else { return }
         // "Nothing to add" was swiped away: its note isn't kept for next time.
-        if waitingLoaded, proposals.isEmpty, words.isEmpty, proposalNote != nil || !unsavedDrops.isEmpty { clearProposals() }
+        if proposals.isEmpty, words.isEmpty, proposalNote != nil || !unsavedDrops.isEmpty { clearProposals() }
         showWaiting()
         checkShareInbox()
     }

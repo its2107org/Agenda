@@ -86,6 +86,7 @@ struct BrainDumpView: View {
                 }
             }
         }
+        .interactiveDismissDisabled(finishing)
         .onChange(of: text) {
             keepDraft()
             updateDerivedTextState()
@@ -254,7 +255,9 @@ struct BrainDumpView: View {
 
             HStack(spacing: 14) {
                 Button {
+                    finishing = true
                     Task {
+                        defer { finishing = false }
                         _ = await transcriber.stop()
                         listening = false
                         typing = true
