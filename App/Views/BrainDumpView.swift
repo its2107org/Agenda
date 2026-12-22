@@ -26,6 +26,9 @@ struct BrainDumpView: View {
     @State private var transcriber = LiveTranscriber()
     @State private var meter = AudioMeter()
     @FocusState private var typing: Bool
+    /// Handed over or turned down, so late words from the microphone aren't kept as a draft.
+    @State private var finished = false
+    @State private var draftSaved = Date.distantPast
 
     /// Cached live-preview state, recomputed off the main thread at most every ~0.3s.
     @State private var readings: [QuickParse.Reading] = []
@@ -72,6 +75,7 @@ struct BrainDumpView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") {
+                        dropDraft()
                         let t = transcriber
                         t.stopImmediately()
                         Task { await t.cancel() }
@@ -81,10 +85,12 @@ struct BrainDumpView: View {
             }
         }
         .onChange(of: text) {
+            keepDraft()
             updateDerivedTextState()
             schedulePreviewUpdate()
         }
         .onDisappear {
+            if !Demo.isOn { Router.shared.saveWaiting() }
             previewRunID += 1
             previewTask?.cancel()
             previewTask = nil
@@ -97,6 +103,8 @@ struct BrainDumpView: View {
         }
         .task {
             let meter = self.meter
+            // Swiped away or closed before it was sorted: carry on from there.
+            if !Demo.isOn, text.isEmpty { text = Router.shared.draft }
             transcriber.onUpdate = { words in
                 text = spokenPrefix.isEmpty ? words : (words.isEmpty ? spokenPrefix : spokenPrefix + " " + words)
             }
@@ -116,6 +124,22 @@ struct BrainDumpView: View {
                 typing = true
             }
         }
+    }
+
+    /// Keeps the words as they come (on disk every couple of seconds), in case Agenda is closed.
+    private func keepDraft() {
+        guard !finished, !Demo.isOn else { return }
+        Router.shared.draft = text
+        guard Date().timeIntervalSince(draftSaved) > 2 else { return }
+        draftSaved = Date()
+        Router.shared.saveWaiting()
+    }
+
+    private func dropDraft() {
+        finished = true
+        guard !Demo.isOn else { return }
+        Router.shared.draft = ""
+        Router.shared.saveWaiting()
     }
 
     private func updateDerivedTextState() {
@@ -285,10 +309,12 @@ struct BrainDumpView: View {
         if !Demo.isOn, final.split(whereSeparator: \.isWhitespace).count <= 14, sentences.count <= 1,
            !final.lowercased().contains(" and also "), !Sorter.needsSorting(final),
            let item = Sorter.quickAdd(final, source: .voice) {
+            dropDraft()
             Router.shared.showAdded(item)
             dismiss()
             return
         }
+        finished = true
         Router.shared.sort(final, source: .voice)
     }
 
@@ -351,10 +377,12 @@ struct BrainDumpView: View {
         let quick = !listening && trimmed.split(whereSeparator: \.isWhitespace).count <= 12 && !trimmed.contains("\n")
             && !Sorter.needsSorting(trimmed)
         if quick, let item = Sorter.quickAdd(trimmed) {
+            dropDraft()
             Router.shared.showAdded(item)
             text = ""
             dismiss()
         } else {
+            finished = true
             Router.shared.sort(trimmed, source: .typed)
         }
     }

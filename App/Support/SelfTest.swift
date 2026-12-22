@@ -243,6 +243,18 @@ enum SelfTest {
         let dropBack = (try? JSONEncoder().encode(drop)).flatMap { try? JSONDecoder().decode(SharedDrop.self, from: $0) }
         check("shared item round trip", dropBack?.text == drop.text)
 
+        // A brain dump that hasn't been added yet survives closing the app.
+        let waitingFile = FileManager.default.temporaryDirectory.appendingPathComponent("waiting-test.json")
+        let suggestions = Sorter.proposals(from: Demo.sampleDump(), categories: cats, source: .voice)
+        let waiting = Waiting(draft: "Also ring Mum", words: [.init(text: "Buy milk and call the bank", source: .voice)],
+                              proposals: suggestions, note: "Sorted on this iPhone")
+        check("unsorted words and suggestions come back", waiting.save(to: waitingFile) && Waiting.load(from: waitingFile) == waiting)
+        check("nothing waiting leaves no file", Waiting().save(to: waitingFile)
+              && !FileManager.default.fileExists(atPath: waitingFile.path) && Waiting.load(from: waitingFile) == Waiting())
+        try? Data("not json".utf8).write(to: waitingFile)
+        check("a damaged one starts afresh", Waiting.load(from: waitingFile) == Waiting())
+        try? FileManager.default.removeItem(at: waitingFile)
+
         // 7. Words.
         check("when: today with time", DateWords.short(Date().addingTimeInterval(60), hasTime: false) == "Today")
         check("ordinals", RoutineSchedule.ordinal(1) == "1st" && RoutineSchedule.ordinal(22) == "22nd"

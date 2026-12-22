@@ -25,10 +25,14 @@ struct AgendaApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             guard !Demo.isOn, !SelfTest.isRequested else { return }
-            if phase == .background { AgendaStore.shared.flushPending() }
+            if phase == .background {
+                AgendaStore.shared.flushPending()
+                Router.shared.saveWaiting()
+            }
             guard phase == .active else { return }
             AgendaStore.shared.reload()
             AgendaStore.shared.writeSnapshot()
+            Router.shared.resumeWaiting()
             Router.shared.checkShareInbox()
             Task {
                 await CalendarLink.shared.refresh()
@@ -182,40 +186,112 @@ final class Router {
         }
     }
 
-    /// Sorts words the owner said or typed, then shows the suggestions for him to check.
+    /// Sorts words the owner said or typed, then shows the suggestions to check.
     func sort(_ text: String, source: Item.Source) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        isSorting = true
-        sortingLabel = "Sorting your list…"
-        sheet = .review
-        Task {
-            let outcome = await Sorter.sort(trimmed, categories: AgendaStore.shared.categories, source: source)
-            proposals = outcome.proposals
-            proposalNote = outcome.note
-            isSorting = false
-        }
+        loadWaiting()
+        words.append(Waiting.Words(text: trimmed, source: source))
+        draft = ""
+        saveWaiting()
+        startSorting(label: "Sorting your list…")
     }
 
     /// Picks up anything shared to Agenda from another app and sorts it.
     func checkShareInbox() {
+        guard !isSorting, sheet == nil else { return }
         let drops = ShareInbox.all()
-        guard !drops.isEmpty, !isSorting, sheet == nil else { return }
-        isSorting = true
-        sortingLabel = drops.count == 1 ? "Reading what you shared…" : "Reading \(drops.count) things you shared…"
+        guard !drops.isEmpty else { return }
+        startSorting(drops: drops, label: drops.count == 1 ? "Reading what you shared…" : "Reading \(drops.count) things you shared…")
+    }
+
+    /// Works through what was shared, then any words, adding to the suggestions as it goes. Each one stays saved
+    /// until its suggestions are, so nothing is lost if Agenda is closed part-way.
+    private func startSorting(drops: [SharedDrop] = [], label: String) {
         sheet = .review
+        // The run that's going picks up new words by itself.
+        guard !isSorting else { return }
+        isSorting = true
+        sortingLabel = label
+        sortingRun += 1
+        let run = sortingRun
+        unsavedDrops += drops.map(\.id)
         Task {
-            var all: [Proposal] = []
-            var notes: [String] = []
             for drop in drops {
                 let outcome = await Sorter.sortShared(drop, categories: AgendaStore.shared.categories)
-                all += outcome.proposals
-                if let note = outcome.note { notes.append(note) }
-                ShareInbox.remove(drop.id)
+                guard run == sortingRun else { return }
+                take(outcome)
+                if saveWaiting() {
+                    ShareInbox.remove(drop.id)
+                    unsavedDrops.removeAll { $0 == drop.id }
+                }
             }
-            proposals = all
-            proposalNote = notes.first
+            while let next = words.first {
+                let outcome = await Sorter.sort(next.text, categories: AgendaStore.shared.categories, source: next.source)
+                guard run == sortingRun else { return }
+                take(outcome)
+                words.removeAll { $0.id == next.id }
+                // Nothing found in it: the words go back to the brain dump, to try again.
+                if outcome.proposals.isEmpty { draft = draft.isEmpty ? next.text : draft + "\n" + next.text }
+                saveWaiting()
+            }
             isSorting = false
         }
+    }
+
+    private func take(_ outcome: Sorter.Outcome) {
+        proposals += outcome.proposals
+        proposalNote = proposalNote ?? outcome.note
+    }
+
+    // MARK: - Kept until added
+
+    /// A brain dump still being written or spoken.
+    var draft = ""
+    private var words: [Waiting.Words] = []
+    /// Shared things already sorted whose suggestions couldn't be saved: they stay in the inbox until the
+    /// suggestions are added or turned down.
+    private var unsavedDrops: [UUID] = []
+    /// Goes up when sorting starts or is cancelled, so a cancelled run's answer is ignored.
+    private var sortingRun = 0
+    private var waitingLoaded = false
+
+    private func loadWaiting() {
+        guard !waitingLoaded, !Demo.isOn, let saved = Waiting.load() else { return }
+        waitingLoaded = true
+        if draft.isEmpty { draft = saved.draft }
+        words = saved.words + words
+        proposals = saved.proposals + proposals
+        proposalNote = proposalNote ?? saved.note
+    }
+
+    @discardableResult
+    func saveWaiting() -> Bool {
+        loadWaiting()
+        guard waitingLoaded else { return false }
+        return Waiting(draft: draft, words: words, proposals: proposals, note: proposalNote).save()
+    }
+
+    /// When Agenda opens: brings back suggestions that weren't added, or sorts words that never got sorted.
+    func resumeWaiting() {
+        loadWaiting()
+        guard !isSorting, sheet == nil else { return }
+        if !words.isEmpty {
+            startSorting(label: "Sorting your list…")
+        } else if !proposals.isEmpty {
+            sheet = .review
+        }
+    }
+
+    /// The suggestions were added or turned down.
+    func clearProposals() {
+        sortingRun += 1
+        isSorting = false
+        unsavedDrops.forEach { ShareInbox.remove($0) }
+        unsavedDrops = []
+        words = []
+        proposals = []
+        proposalNote = nil
+        saveWaiting()
     }
 }

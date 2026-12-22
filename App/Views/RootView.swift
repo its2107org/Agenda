@@ -86,7 +86,7 @@ struct BrainDumpBar: View {
                     if placement != .inline {
                         Text("Brain dump")
                             .font(.subheadline.weight(.semibold))
-                        Text("say anything on your mind")
+                        Text(Router.shared.draft.isEmpty ? "say anything on your mind" : "carry on where you left off")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

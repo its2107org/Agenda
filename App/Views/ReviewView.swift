@@ -26,7 +26,7 @@ struct ReviewView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if router.proposals.isEmpty {
                     EmptyNote(symbol: "text.magnifyingglass", title: "Nothing to add",
-                              message: "Couldn't find anything to do in that. Try again with a bit more detail.")
+                              message: "Couldn't find anything to do in that. If you said or typed it, your words are still in Brain dump.")
                 } else {
                     list
                 }
@@ -49,7 +49,8 @@ struct ReviewView: View {
                 }
             }
         }
-        .interactiveDismissDisabled(router.isSorting)
+        // Closed with Cancel or Add, so a stray swipe can't put the suggestions out of sight.
+        .interactiveDismissDisabled(router.isSorting || !router.proposals.isEmpty)
     }
 
     private var groups: [ProposalGroup] {
@@ -105,8 +106,7 @@ struct ReviewView: View {
     }
 
     private func close() {
-        router.proposals = []
-        router.proposalNote = nil
+        router.clearProposals()
         dismiss()
     }
 
@@ -120,6 +120,8 @@ struct ReviewView: View {
             }
         }
         store.add(items)
+        // On disk before the saved suggestions go.
+        store.flushPending()
         let bookings = items.filter(\.isEvent)
         if !bookings.isEmpty && CalendarLink.shared.copyBookings {
             Task {

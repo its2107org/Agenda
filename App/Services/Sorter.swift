@@ -2,7 +2,7 @@ import Foundation
 import FoundationModels
 
 /// One suggested to-do, booking or standing reminder from a brain dump, waiting for the owner to check.
-struct Proposal: Identifiable, Hashable {
+struct Proposal: Codable, Identifiable, Hashable {
     var id = UUID()
     var include = true
     var item: Item
